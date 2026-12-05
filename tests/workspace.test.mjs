@@ -642,3 +642,70 @@ test('Qatar SLA deadlines skip closed dates and non-working hours', async () => 
   assert.equal(serviceDeadline(Date.parse('2026-12-07T13:30:00Z'), 60, hours), '2026-12-08T05:30:00.000Z')
   assert.equal(serviceDeadline(Date.parse('2026-12-04T07:00:00Z'), 120), '2026-12-04T09:00:00.000Z')
 })
+
+test('multi-line purchase receipts and matched supplier invoices preserve quantities and totals', async () => {
+  const owner = client()
+  const finance = client()
+  const password = 'synthetic-multiline-purchase'
+  await owner.send({ action: 'register', name: 'Multi-line procurement', email: 'multiline-owner@example.test', password })
+  await owner.send({ action: 'provision', role: 'finance-officer', email: 'multiline-finance@example.test', password })
+  await finance.send({ action: 'login', email: 'multiline-finance@example.test', password })
+  const create = async (module, fields) => (await owner.send({ action: 'create', module, ...fields })).id
+  const customer = await create('customers', { title: 'Purchase customer', contact: 'Contact', email: 'multiline-contact@example.test' })
+  const site = await create('sites', { title: 'Stock room', customer, kind: 'Site' })
+  const supplier = await create('suppliers', { title: 'Vendor', contact: 'Vendor contact', email: 'multiline-vendor@example.test' })
+  const first = await create('inventory', { title: 'Gloves', site, supplier, unit: 'box', quantity: '0', minimum: '0' })
+  const second = await create('inventory', { title: 'Soap', site, supplier, unit: 'bottle', quantity: '0', minimum: '0' })
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const order = await create('purchase-orders', { title: 'PO-MULTI', supplier, item: first, quantity: '4', unitCost: '2.25', date, lines: [{ item: second, quantity: '10', unitCost: '3.10' }] })
+  await owner.send({ action: 'status', id: order, status: 'Ordered' })
+  const goods = [{ item: first, quantity: 4 }, { item: second, quantity: 6 }]
+  const receipt = { action: 'purchase-receipt', id: order, reference: 'Delivery #1', lines: goods }
+  const received = await owner.send(receipt)
+  assert.equal((await owner.send({ ...receipt, lines: [...goods].reverse() })).id, received.id)
+  await owner.send({ ...receipt, reference: 'Delivery #2', lines: [{ item: second, quantity: 5 }] }, 400)
+  const invoice = { action: 'supplier-invoice', id: order, reference: 'INV-001', date, amount: '27.60', lines: goods }
+  await finance.send({ ...invoice, amount: '27.61' }, 400)
+  const matched = await finance.send(invoice)
+  assert.equal((await finance.send(invoice)).id, matched.id)
+  await finance.send({ ...invoice, reference: 'INV-002' }, 400)
+  await finance.send({ action: 'supplier-invoice-paid', id: matched.id, reference: 'bank-verified-001' })
+  await finance.send({ action: 'supplier-invoice-paid', id: matched.id, reference: 'different-reference' }, 409)
+  await owner.send({ ...receipt, reference: 'Delivery #2', lines: [{ item: second, quantity: 4 }] })
+  const state = (await (await owner.get()).json()).entries
+  assert.equal(state.find(row => row.id === first).data.quantity, '4')
+  assert.equal(state.find(row => row.id === second).data.quantity, '10')
+  assert.equal(state.find(row => row.id === order).status, 'Received')
+  assert.equal(state.find(row => row.id === matched.id).status, 'Paid')
+  assert.equal(state.find(row => row.id === matched.id).data.amountMinor, '2760')
+})
+
+test('team leaders can reassign open work only within their own team', async () => {
+  const owner = client()
+  const leader = client()
+  const password = 'synthetic-team-leader'
+  await owner.send({ action: 'register', name: 'Team workspace', email: 'team-owner@example.test', password })
+  const create = async (module, fields) => (await owner.send({ action: 'create', module, ...fields })).id
+  const customer = await create('customers', { title: 'Team customer', contact: 'Example', email: 'team-contact@example.test' })
+  const site = await create('sites', { title: 'Team site', customer, kind: 'Site' })
+  const makeWorker = (title, team) => create('workforce', { title, team, site, email: title.toLowerCase() + '@team.example.test' })
+  const original = await makeWorker('Original', 'Morning')
+  const replacement = await makeWorker('Replacement', 'Morning')
+  const outside = await makeWorker('Outside', 'Evening')
+  const checklist = await create('checklists', { title: 'Team checklist', items: 'Complete routine' })
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const work = await create('work', { title: 'Morning work', site, employee: original, checklist, date })
+  const otherWork = await create('work', { title: 'Evening work', site, employee: outside, checklist, date })
+  const email = 'leader@example.test'
+  await owner.send({ action: 'provision', role: 'team-leader', scope: 'Morning', email, password })
+  await leader.send({ action: 'login', email, password })
+  const view = await (await leader.get()).json()
+  assert.equal(view.user.role, 'team-leader')
+  assert.equal(view.entries.some(row => row.id === otherWork || row.id === outside), false)
+  await leader.send({ action: 'assign-work', id: work, employee: outside }, 404)
+  await leader.send({ action: 'status', id: work, status: 'In progress' }, 403)
+  await leader.send({ action: 'assign-work', id: work, employee: replacement })
+  assert.equal((await (await owner.get()).json()).entries.find(row => row.id === work).data.employee, replacement)
+  await owner.send({ action: 'status', id: work, status: 'In progress' })
+  await leader.send({ action: 'assign-work', id: work, employee: original }, 400)
+})

@@ -99,3 +99,6 @@ Workspace owners can invite supervisors to up to 20 active locations in their co
 Contracts can use elapsed time or Qatar working hours. Configure an opening time, closing time, and ISO workdays (Monday is 1 and Sunday is 7). Active calendar closures for the location, its parent locations, or the whole company pause a working-hours deadline. You can also set a separate elapsed-time escalation to workspace owners.
 
 Approved safety documents can be revised without interrupting access to the current version. A second manager approves the draft and SiteOps archives the previous version. The scheduler assigns a renewal within 14 days of expiry for completed training records with a renewal interval and an active employee.
+
+
+Under **Purchase orders**, add one line per stock item. Record each shipment against the quantities actually delivered. Finance officers and workspace managers can match a supplier invoice from the order once stock has been received. SiteOps validates quantities against unbilled receipts and verifies the total using the ordered prices. **Record payment** reconciles an external payment reference.
