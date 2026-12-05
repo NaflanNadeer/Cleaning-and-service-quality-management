@@ -1,7 +1,7 @@
 'use client'
 
 import PurchaseLineInputs from './purchase-lines'
-import { lineQuantities, purchaseLines, receiptLines, supplierCreditTotal } from '../lib/purchasing'
+import { lineQuantities, purchaseLines, receiptLines, supplierCreditTotal, supplierRefundBalance, supplierRefunds } from '../lib/purchasing'
 import { delegatedRoles, rolePermissions } from '../lib/roles'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, Building2, CalendarDays, CalendarRange, ChartNoAxesCombined, Check, ChevronDown, CircleCheck, ClipboardCheck, ClipboardList, Clock3, FileCheck2, GraduationCap, LayoutGrid, LogOut, MapPin, Menu, Package, Plus, QrCode, Search, Settings, Shield, Sparkles, TriangleAlert, UsersRound, Wallet, Wrench, X, MessageSquare, ListChecks, LocateFixed, Layers3 } from 'lucide-react'
@@ -376,6 +376,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   ]
   function recordActions(row: Entry): ReactNode {
     const pending = pendingIds.includes(row.id)
+    const refundBalance = row.kind === 'supplier-invoices' ? supplierRefundBalance(row, entries) : 0
     const orderInvoices = ['purchase-orders', 'purchase-receipts'].includes(row.kind)
       ? rows('supplier-invoices').filter(invoice => invoice.data.order === (row.kind === 'purchase-orders' ? row.id : row.data.order))
       : []
@@ -443,6 +444,9 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         <label>Complaint response SLA (minutes)<input name="responseMinutes" type="number" min={1} max={43200} defaultValue={row.data.responseMinutes} /></label>
         <label>Service scope<textarea name="scope" maxLength={250} defaultValue={row.data.scope} required /></label>
         <label>Automatic renewal draft term (days)<input name="renewalDays" type="number" min={1} max={3650} defaultValue={row.data.renewalDays} /></label>
+        <label>Notify site supervisors after breach (minutes)<input name="slaSupervisorMinutes" type="number" min={0} max={43200} defaultValue={row.data.slaSupervisorMinutes} /></label>
+        <label>Notify management after breach (minutes)<input name="slaManagementMinutes" type="number" min={0} max={43200} defaultValue={row.data.slaManagementMinutes} /></label>
+        <label>Escalate to owners after breach (minutes)<input name="slaEscalationMinutes" type="number" min={1} max={43200} defaultValue={row.data.slaEscalationMinutes} /></label>
         <label>Amendment reason<textarea name="reason" required maxLength={1000} /></label>
         <button className="button secondary" disabled={busy}>Create amendment draft</button>
       </form>}
@@ -512,6 +516,19 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         )}
         {row.kind === 'supplier-invoices' && row.status === 'Matched' && <p>Balance due {currency((Number(row.data.amountMinor) - supplierCreditTotal(entries, row.id)) / 100)}</p>}
         {row.kind === 'supplier-invoices' && row.data.paymentReference && <p>Payment reference {row.data.paymentReference} · {currency(Number(row.data.paidMinor ?? row.data.amountMinor) / 100)}</p>}
+        {row.kind === 'supplier-invoices' && supplierRefunds(row).map(refund =>
+          <p key={refund.reference}>Refund {refund.reference} · {displayDate(refund.date)} · {currency(refund.amountMinor / 100)}</p>
+        )}
+        {refundBalance > 0 && <p>Supplier refund due {currency(refundBalance / 100)}</p>}
+        {refundBalance > 0 && (manager || user.role === 'finance-officer') && <form className="form" onSubmit={event => {
+          event.preventDefault()
+          void run({ action: 'supplier-refund', id: row.id, ...formValues(event.currentTarget) })
+        }}>
+          <label>External refund reference<input name="reference" required maxLength={120} /></label>
+          <label>Refund date<input name="date" type="date" defaultValue={today} max={today} required /></label>
+          <label>Refund received (QAR)<input name="amount" inputMode="decimal" required /></label>
+          <button className="button secondary" disabled={busy}>Record supplier refund</button>
+        </form>}
         {row.kind === 'supplier-invoices' && row.status === 'Matched' && (manager || user.role === 'finance-officer') && <form className="form" onSubmit={event => {
           event.preventDefault()
           void run({ action: 'supplier-invoice-paid', id: row.id, reference: formValues(event.currentTarget).reference })

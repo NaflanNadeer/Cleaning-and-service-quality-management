@@ -584,9 +584,25 @@ test('Vercel scheduler requires its secret and can run scheduled jobs', { skip: 
   const site = await create('sites', { title: 'Renewal site', customer, kind: 'Site' })
   const formatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' })
   const date = formatter.format(new Date())
-  const contract = await create('contracts', { title: 'Scheduled renewal', site, start: date, end: date, target: '98', amount: '1000.00', scope: 'Cleaning', renewalDays: '30' })
+  const contract = await create('contracts', { title: 'Scheduled renewal', site, start: date, end: date, target: '98', amount: '1000.00', scope: 'Cleaning', renewalDays: '30', responseMinutes: '30', slaSupervisorMinutes: '0', slaManagementMinutes: '60', slaEscalationMinutes: '120' })
   await owner.send({ action: 'status', id: contract, status: 'Active' })
   const contracts = async () => (await (await owner.get()).json()).entries.filter(row => row.data.previous === contract)
+  const child = await create('sites', { title: 'Renewal room', customer, kind: 'Room', parent: site })
+  const other = await create('sites', { title: 'Unassigned site', customer, kind: 'Site' })
+  const supervisor = client()
+  const excluded = client()
+  const password = 'synthetic-renewal-password'
+  for (const [account, scope, email] of [[supervisor, site, 'renewal-supervisor@example.test'], [excluded, other, 'renewal-excluded@example.test']]) {
+    await owner.send({ action: 'provision', role: 'supervisor', scope, email, password })
+    await account.send({ action: 'login', email, password })
+  }
+  const request = await create('requests', { title: 'Escalation test request', site: child, priority: 'Urgent', details: 'Check delayed routing.' })
+  const scheduled = (await (await owner.get()).json()).entries.find(row => row.id === request).data
+  assert.equal(scheduled.slaSupervisorAt, scheduled.slaDueAt)
+  assert.equal(Date.parse(scheduled.slaManagementAt) - Date.parse(scheduled.slaDueAt), 60 * 60000)
+  const overdue = new Date(Date.now() - 60000).toISOString()
+  await fixture('UPDATE entries SET data=? WHERE id=? RETURNING id', JSON.stringify({ ...scheduled, slaDueAt: overdue, slaSupervisorAt: overdue }), request)
+
   assert.equal((await fetch(base + '/api/cron')).status, 401)
   const response = await fetch(base + '/api/cron', { headers: { Authorization: 'Bearer test-cron-secret' } })
   assert.equal(response.status, 200)
@@ -604,6 +620,11 @@ test('Vercel scheduler requires its secret and can run scheduled jobs', { skip: 
   await owner.send({ action: 'status', id: proposal.id, status: 'Active' }, 400)
   assert.equal((await fetch(base + '/api/cron', { headers: { Authorization: 'Bearer test-cron-secret' } })).status, 200)
   assert.deepEqual((await contracts()).map(row => row.status), ['Cancelled'])
+  const notices = async account => (await (await account.get()).json()).notifications.filter(item => item.id.startsWith('sla-') && item.id.endsWith(request))
+  assert.deepEqual((await notices(supervisor)).map(item => item.id), ['sla-site-supervisor:' + request])
+  assert.equal((await notices(excluded)).length, 0)
+  assert.equal((await notices(owner)).length, 0)
+
 
 
 })
@@ -738,6 +759,16 @@ test('multi-line purchase receipts and matched supplier invoices preserve quanti
   assert.equal(creditState.find(row => row.id === credit.id).data.creditMinor, '900')
   assert.equal(creditState.find(row => row.id === first).data.quantity, '0')
   assert.equal(creditState.find(row => row.id === matched.id).status, 'Paid')
+  const refund = { action: 'supplier-refund', id: matched.id, reference: 'REFUND-01', date, amount: '4.50' }
+  await finance.send({ ...refund, amount: '9.01' }, 400)
+  await finance.send(refund)
+  await finance.send({ ...refund, reference: 'refund-01' })
+  await finance.send({ ...refund, amount: '4.51' }, 409)
+  await finance.send({ ...refund, reference: 'REFUND-02' })
+  await finance.send({ ...refund, reference: 'REFUND-03', amount: '0.01' }, 400)
+  const refundedInvoice = (await (await finance.get()).json()).entries.find(row => row.id === matched.id)
+  assert.equal(refundedInvoice.data.paymentReference, 'bank-verified-001')
+  assert.deepEqual(JSON.parse(refundedInvoice.data.refunds).map(item => item.amountMinor), [450, 450])
   const replacement = { ...invoice, reference: 'INV-REPLACEMENT', amount: '9.00', lines: creditedReturn.lines }
   await finance.send(replacement, 400)
   const replacementReceipt = await owner.send({ ...receipt, reference: 'Credit replacement delivery', lines: creditedReturn.lines })

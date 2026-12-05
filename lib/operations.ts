@@ -1,6 +1,6 @@
 import { isDelegatedRole, rolePermissions, workspaceRole } from './roles'
 import { hourMinutes, serviceDeadline } from './service-hours'
-import { lineQuantities, purchaseLines, receiptLines, sortedLines, supplierCreditTotal, type InvoiceLine, type PurchaseLine, type ReceiptLine } from './purchasing'
+import { lineQuantities, purchaseLines, receiptLines, sortedLines, supplierCreditTotal, supplierRefundBalance, supplierRefunds, type InvoiceLine, type PurchaseLine, type ReceiptLine } from './purchasing'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { add, audit, db, entries, entry, transaction, update } from './db'
 import { checklistFields, checklistVisibility, validChecklistField } from './checklists'
@@ -103,7 +103,7 @@ function applicableContract(tenant: string, site: string) {
 
 function slaDeadline(tenant: string, data: Entry['data'], contract: Entry | undefined, minutes: string | undefined) {
   if (!contract || !minutes || Number(minutes) < 1) return
-  const { slaOpens, slaCloses, slaWeekdays, slaEscalationMinutes } = contract.data
+  const { slaOpens, slaCloses, slaWeekdays, slaSupervisorMinutes, slaManagementMinutes, slaEscalationMinutes } = contract.data
   const sites = new Set<string>()
   let location = data.site
   while (location && !sites.has(location)) {
@@ -118,7 +118,14 @@ function slaDeadline(tenant: string, data: Entry['data'], contract: Entry | unde
   data.slaContract = contract.id
   data.slaDueAt = serviceDeadline(Date.now(), Number(minutes), hours)
   data.slaClock = hours ? 'Working hours' : 'Elapsed time'
-  if (slaEscalationMinutes) data.slaEscalateAt = new Date(Date.parse(data.slaDueAt) + Number(slaEscalationMinutes) * 60_000).toISOString()
+  const escalations = [
+    ['slaSupervisorAt', slaSupervisorMinutes],
+    ['slaManagementAt', slaManagementMinutes],
+    ['slaEscalateAt', slaEscalationMinutes],
+  ]
+  for (const [stage, delay] of escalations) {
+    if (delay !== undefined) data[stage] = new Date(Date.parse(data.slaDueAt) + Number(delay) * 60_000).toISOString()
+  }
 }
 
 export function create(user: Actor, kind: string, input: Record<string, unknown>) {
@@ -162,6 +169,9 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
       requireThat(data.slaOpens && data.slaCloses && hourMinutes(data.slaCloses) - hourMinutes(data.slaOpens) >= 60 &&
         weekdays.length >= 1 && weekdays.length <= 7 && weekdays.every(day => /^[1-7]$/.test(day)), 'Set a working window of at least one hour and choose its ISO weekdays.')
       data.slaWeekdays = [...new Set(weekdays)].join(',')
+    }
+    for (const key of ['slaSupervisorMinutes', 'slaManagementMinutes']) {
+      if (data[key] !== undefined) requireThat(Number(data[key]) <= 43_200, 'Notification delay must be between zero minutes and 30 days.')
     }
     for (const key of ['responseMinutes', 'correctionMinutes', 'urgentCorrectionMinutes', 'slaEscalationMinutes']) {
       if (data[key] !== undefined) requireThat(Number(data[key]) >= 1 && Number(data[key]) <= 43_200, 'SLA duration must be between 1 minute and 30 days.')
@@ -550,6 +560,7 @@ export function publishReport(user: Actor, input: Record<string, unknown>) {
 export function notifyUpcomingAndOverdue(user: Actor) {
   const today = qatarDate()
   const tomorrow = nextDay(today, 1)
+  const now = new Date().toISOString()
   const rows = entries(user.tenant)
   for (const row of rows) {
     const date = row.data.date
@@ -558,9 +569,20 @@ export function notifyUpcomingAndOverdue(user: Actor) {
       renewCertification(user, row, today)
     }
     if (row.data.slaDueAt && !row.data.slaCompletedAt && !row.data.slaException &&
-      row.data.slaDueAt < new Date().toISOString()) {
-      notify(user.tenant, { role: 'management' }, 'sla-deadline:' + row.id, 'Contract response deadline breached: ' + row.title)
-      if (row.data.slaEscalateAt && row.data.slaEscalateAt < new Date().toISOString()) {
+      row.data.slaDueAt < now) {
+      const message = 'Contract response deadline breached: ' + row.title
+      if (row.data.slaSupervisorAt && row.data.slaSupervisorAt <= now) {
+        const supervisors = db.prepare("SELECT id,tenant,role,scope FROM accounts WHERE tenant=? AND role='manager' AND active=1 AND scope<>''").all(user.tenant) as Actor[]
+        for (const supervisor of supervisors) {
+          if (isSiteSupervisor(supervisor) && withinSite(supervisor, row.data.site)) {
+            notify(user.tenant, { account: supervisor.id }, 'sla-site-supervisor:' + row.id, message)
+          }
+        }
+      }
+      if ((row.data.slaManagementAt ?? row.data.slaDueAt) <= now) {
+        notify(user.tenant, { role: 'management' }, 'sla-deadline:' + row.id, message)
+      }
+      if (row.data.slaEscalateAt && row.data.slaEscalateAt <= now) {
         notify(user.tenant, { role: 'ownership' }, 'sla-escalated:' + row.id, 'Unresolved SLA breach escalated: ' + row.title)
       }
     }
@@ -757,6 +779,28 @@ export function markSupplierInvoicePaid(user: Actor, id: string, reference: unkn
 }
 
 
+export function recordSupplierRefund(user: Actor, id: string, input: Record<string, unknown>) {
+  requireThat(isManager(user) || workspaceRole(user) === 'finance-officer', 'Permission denied.', 403)
+  const invoice = accessible(user, id)
+  requireThat(invoice.kind === 'supplier-invoices' && invoice.status === 'Paid', 'Choose a paid supplier invoice.')
+  const { reference, date, amount } = input
+  requireThat(typeof reference === 'string' && reference.trim() && reference.length <= 120 &&
+    typeof date === 'string' && typeof amount === 'string' && /^\d{1,13}(\.\d{1,2})?$/.test(amount), 'Enter a refund reference, date and QAR amount.')
+  assertDate(date)
+  requireThat(date <= qatarDate(), 'Enter a refund date no later than today.')
+  const amountMinor = minorUnits(amount)
+  const refunds = supplierRefunds(invoice)
+  const existing = refunds.find(refund => refund.reference.toLowerCase() === reference.trim().toLowerCase())
+  if (existing) {
+    requireThat(existing.date === date && existing.amountMinor === amountMinor, 'This refund reference is already used.', 409)
+    return
+  }
+  requireThat(amountMinor > 0 && amountMinor <= supplierRefundBalance(invoice, entries(user.tenant)), 'Refund exceeds the outstanding supplier credit balance.')
+  invoice.data.refunds = JSON.stringify([...refunds, { reference: reference.trim(), date, amountMinor }])
+  update(user.tenant, invoice)
+  audit(user.tenant, user.id, 'purchase:supplier-refund', id)
+}
+
 export function assessTraining(user: Actor, id: string, input: Record<string, unknown>) {
   requireThat(isManager(user), 'Permission denied.', 403)
   const training = accessible(user, id)
@@ -835,7 +879,7 @@ export function amendContract(user: Actor, id: string, input: Record<string, unk
   const { start, reason } = input
   requireThat(typeof start === 'string' && start >= qatarDate() && start > prior.data.start && start <= prior.data.end &&
     typeof reason === 'string' && reason.trim() && reason.length <= 1000, 'Choose an effective date within the current contract term and enter a reason.')
-  const changed = ['end','amount','target','scope','qualityTarget','responseMinutes','correctionMinutes','urgentCorrectionMinutes','slaOpens','slaCloses','slaWeekdays','slaEscalationMinutes','renewalDays']
+  const changed = ['end','amount','target','scope','qualityTarget','responseMinutes','correctionMinutes','urgentCorrectionMinutes','slaOpens','slaCloses','slaWeekdays','slaSupervisorMinutes','slaManagementMinutes','slaEscalationMinutes','renewalDays']
   const changes = Object.fromEntries(changed.filter(key => Object.hasOwn(input, key)).map(key => [key, input[key]]))
   const nextId = create(user, 'contracts', { ...prior.data, ...changes, start, title: prior.title })
   const next = accessible(user, nextId)

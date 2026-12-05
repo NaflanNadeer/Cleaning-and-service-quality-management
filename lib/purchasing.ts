@@ -30,3 +30,16 @@ export function supplierCreditTotal(returns: Entry[], invoiceId: string) {
   return returns.filter(record => record.kind === 'purchase-returns' && record.data.invoice === invoiceId)
     .reduce((total, record) => total + Number(record.data.creditMinor), 0)
 }
+
+export type SupplierRefund = { reference: string; date: string; amountMinor: number }
+export function supplierRefunds(invoice: Entry): SupplierRefund[] {
+  return invoice.data.refunds ? JSON.parse(invoice.data.refunds) : []
+}
+
+export function supplierRefundBalance(invoice: Entry, returns: Entry[]) {
+  if (invoice.status !== 'Paid') return 0
+  const invoiceTotal = Number(invoice.data.amountMinor)
+  const paid = Number(invoice.data.paidMinor ?? invoice.data.amountMinor)
+  const net = invoiceTotal - supplierCreditTotal(returns, invoice.id)
+  return paid - net - supplierRefunds(invoice).reduce((sum, refund) => sum + refund.amountMinor, 0)
+}

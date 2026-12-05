@@ -13,7 +13,7 @@ import QRCode from 'qrcode'
 import sharp from 'sharp'
 import { actor, hash, matches, passwordHash, startSession } from '../../../lib/auth'
 import { audit, db, entries, entry, transaction } from '../../../lib/db'
-import { accessible, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
+import { accessible, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, recordSupplierRefund, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
 
 import { qatarDate } from '../../../lib/catalog'
 import { subscription } from '../../../lib/subscriptions'
@@ -358,6 +358,7 @@ export async function POST(req: NextRequest) {
         case 'read-notifications': db.prepare('UPDATE notifications SET read=1 WHERE account=? AND read=0').run(user.id); break;
         case 'transfer-stock': transferStock(user, id, body.destination, body.quantity, body.reason); break;
         case 'supplier-invoice': return { id: recordSupplierInvoice(user, id, body) }
+        case 'supplier-refund': recordSupplierRefund(user, id, body); break
         case 'supplier-invoice-paid': markSupplierInvoicePaid(user, id, body.reference); break
         case 'assign-work': assignWork(user, id, body.employee); break
         case 'purchase-return': return { id: recordPurchaseReturn(user, id, body) }
