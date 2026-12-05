@@ -1,89 +1,16 @@
-import { randomUUID } from 'node:crypto'
-import { NextRequest, NextResponse } from 'next/server'
-import { actor } from '../../../lib/auth'
-import { audit, db, transaction } from '../../../lib/db'
-import { plans, type Plan } from '../../../lib/subscriptions'
-import { Rejected, requireThat } from '../../../lib/operations'
-import { useSecondFactor } from '../../../lib/totp'
+import type { NextRequest } from 'next/server'
+import { isVercel, unavailableBackend } from '../../../lib/hosting'
 
 export const runtime = 'nodejs'
-const json = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { 'Cache-Control': 'private, no-store' } })
-function operator(request: NextRequest) {
-  const user = actor(request.cookies.get('siteops_session')?.value)
-  requireThat(user && !user.demo && db.prepare(`
-    SELECT 1 FROM platform_operators p JOIN second_factors m ON m.account=p.account
-    WHERE p.account=? AND m.enabled=1
-  `).get(user.id), 'Platform access unavailable.', 403)
-  return user
-}
-function failed(error: unknown) {
-  if (error instanceof Rejected) return json({ error: error.message }, error.status)
-  console.error('Platform operation failed.', error)
-  return json({ error: 'Platform operation failed.' }, 500)
+
+export async function GET(request: NextRequest) {
+  if (isVercel()) return unavailableBackend()
+  const backend = await import('./backend')
+  return backend.GET(request)
 }
 
-export function GET(request: NextRequest) {
-  try {
-    operator(request)
-    return json({
-      tenants: db.prepare(`SELECT t.id,t.name,COALESCE(s.plan,'Starter') AS plan,s.trial_end AS trialEnd
-        FROM tenants t LEFT JOIN subscriptions s ON s.tenant=t.id WHERE t.demo=0 ORDER BY t.name LIMIT 500`).all(),
-      invoices: db.prepare(`SELECT i.id,t.name,i.plan,i.amount_minor AS amount,i.period,i.paid,i.reference
-        FROM invoices i JOIN tenants t ON t.id=i.tenant ORDER BY i.issued DESC LIMIT 500`).all(),
-    })
-  } catch (error) { return failed(error) }
-}
 export async function POST(request: NextRequest) {
-  try {
-    const origin = request.headers.get('origin')
-    requireThat(origin === (process.env.SITEOPS_PUBLIC_URL || request.nextUrl.origin).replace(/\/$/, ''), 'Invalid origin.', 403)
-    requireThat(request.headers.get('content-type')?.startsWith('application/json'), 'Expected JSON.')
-    const stream = request.body?.getReader()
-    requireThat(stream, 'Missing request.')
-    let bytes = 0
-    const decoder = new TextDecoder()
-    let raw = ''
-    for (;;) {
-      const part = await stream.read()
-      if (part.done) break
-      bytes += part.value.length
-      if (bytes > 4096) {
-        await stream.cancel()
-        throw new Rejected('Request is too large.', 413)
-      }
-      raw += decoder.decode(part.value, { stream: true })
-    }
-    let body: Record<string, unknown>
-    try { body = JSON.parse(raw + decoder.decode()) } catch { throw new Rejected('Invalid JSON.') }
-    requireThat(body && typeof body === 'object' && !Array.isArray(body), 'Invalid request.')
-    const user = operator(request)
-    transaction(() => {
-      requireThat(useSecondFactor(user.id, body.code), 'Enter a valid, unused authenticator code.', 401)
-      if (body.action === 'mark-paid') {
-        requireThat(typeof body.id === 'string' && typeof body.reference === 'string' && body.reference.trim() && body.reference.length <= 120, 'Enter the payment reference.')
-        const invoice = db.prepare('SELECT tenant FROM invoices WHERE id=? AND paid IS NULL').get(body.id) as { tenant: string } | undefined
-        requireThat(invoice, 'Unpaid invoice unavailable.', 404)
-        requireThat(!db.prepare('SELECT 1 FROM checkout_attempts WHERE invoice=? AND closed=0').get(body.id), 'A provider checkout is active for this invoice.', 409)
-        db.prepare('UPDATE invoices SET paid=?,reference=? WHERE id=?').run(new Date().toISOString(), body.reference.trim(), body.id)
-        audit(invoice.tenant, user.id, 'invoice:payment-recorded', body.id)
-        return
-      }
-      requireThat(typeof body.tenant === 'string' && db.prepare('SELECT 1 FROM tenants WHERE id=? AND demo=0').get(body.tenant), 'Workspace unavailable.', 404)
-      if (body.action === 'set-plan') {
-        requireThat(typeof body.plan === 'string' && Object.hasOwn(plans, body.plan), 'Invalid plan.')
-        db.prepare('INSERT INTO subscriptions VALUES(?,?,NULL) ON CONFLICT(tenant) DO UPDATE SET plan=excluded.plan,trial_end=NULL').run(body.tenant, body.plan)
-        audit(body.tenant, user.id, 'plan:set:' + body.plan, body.tenant)
-        return
-      }
-      requireThat(body.action === 'invoice' && typeof body.period === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(body.period), 'Choose a valid billing month.')
-      const subscription = db.prepare('SELECT plan,trial_end FROM subscriptions WHERE tenant=?').get(body.tenant) as { plan: Plan; trial_end: number | null } | undefined
-      requireThat(!subscription?.trial_end || subscription.trial_end <= Date.now(), 'This workspace is currently on a trial.')
-      requireThat(!db.prepare('SELECT 1 FROM invoices WHERE tenant=? AND period=?').get(body.tenant, body.period), 'An invoice already exists for this period.', 409)
-      const id = randomUUID()
-      const plan = subscription?.plan ?? 'Starter'
-      db.prepare('INSERT INTO invoices(id,tenant,plan,amount_minor,period,issued) VALUES(?,?,?,?,?,?)').run(id, body.tenant, plan, plans[plan].monthlyQar * 100, body.period, new Date().toISOString())
-      audit(body.tenant, user.id, 'invoice:issue', id)
-    })
-    return json({ ok: true })
-  } catch (error) { return failed(error) }
+  if (isVercel()) return unavailableBackend()
+  const backend = await import('./backend')
+  return backend.POST(request)
 }

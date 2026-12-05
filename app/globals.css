@@ -30,3 +30,5 @@
 button.workspace-switch{width:calc(100% - 24px);text-align:start;color:inherit}
 button.workspace-switch>svg{margin-inline-start:auto;flex-shrink:0}
 .qr-camera{display:block;width:100%;max-height:310px;background:#10291f;border-radius:10px}
+.backend-steps{display:grid;gap:12px;padding-inline-start:20px;line-height:1.55;margin-block:18px 22px;color:var(--muted)}
+.backend-steps code{overflow-wrap:anywhere}

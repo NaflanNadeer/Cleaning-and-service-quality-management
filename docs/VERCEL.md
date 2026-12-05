@@ -16,7 +16,7 @@ Vercel serves the Next.js interface. A separate always-on Node.js deployment han
 3. Deploy and open the canonical frontend URL. API requests use the frontend’s same-origin paths, which Vercel rewrites to the backend. For each separate preview environment, use a separate backend and database configured with the preview’s public origin.
 4. Verify registration, sign-in, QR links, evidence upload and download, and a scheduled worker run. Restart the backend and verify that the data persists. Keep regular database backups off the backend host.
 
-Vercel checks for a configured persistent backend at build time. If you want a single host today, run the Docker image and worker directly on a host with a persistent volume.
+A Vercel deployment with no backend URL shows a setup page and returns HTTP 503 for data requests. Adding the environment variable requires a redeploy. The Vercel frontend does not open a writable SQLite database. If you want a single host today, run the Docker image and worker directly on a host with a persistent volume.
 
 ## Optional invoice checkout
 

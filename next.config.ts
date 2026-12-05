@@ -11,9 +11,6 @@ if (backend) {
   }
   backendOrigin = url.origin
 }
-if (process.env.VERCEL && !backendOrigin) {
-  throw new Error('A persistent SiteOps backend is required on Vercel. Set SITEOPS_BACKEND_URL before deploying.')
-}
 
 const config: NextConfig = {
   poweredByHeader: false,
