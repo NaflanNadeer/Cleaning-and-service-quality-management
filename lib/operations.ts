@@ -1,6 +1,6 @@
 import { isDelegatedRole, rolePermissions, workspaceRole } from './roles'
 import { hourMinutes, serviceDeadline } from './service-hours'
-import { purchaseLines, receiptLines, sortedLines, type InvoiceLine, type PurchaseLine, type ReceiptLine } from './purchasing'
+import { lineQuantities, purchaseLines, receiptLines, sortedLines, supplierCreditTotal, type InvoiceLine, type PurchaseLine, type ReceiptLine } from './purchasing'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { add, audit, db, entries, entry, transaction, update } from './db'
 import { checklistFields, checklistVisibility, validChecklistField } from './checklists'
@@ -707,7 +707,7 @@ export function recordReceipt(user: Actor, id: string, input: Record<string, unk
 export function recordSupplierInvoice(user: Actor, id: string, input: Record<string, unknown>) {
   requireThat(isManager(user) || workspaceRole(user) === 'finance-officer', 'Permission denied.', 403)
   const order = accessible(user, id)
-  requireThat(order.kind === 'purchase-orders' && ['Partially received', 'Received'].includes(order.status), 'Record a delivery before matching a supplier invoice.')
+  requireThat(order.kind === 'purchase-orders', 'Choose a purchase order.')
   const { reference, date, amount } = input
   requireThat(typeof reference === 'string' && reference.trim() && reference.length <= 120 && typeof date === 'string' &&
     typeof amount === 'string' && /^\d{1,13}(\.\d{1,2})?$/.test(amount), 'Enter an invoice reference, date and QAR total.')
@@ -721,15 +721,13 @@ export function recordSupplierInvoice(user: Actor, id: string, input: Record<str
       JSON.stringify(existing.map(({ item, quantity }) => ({ item, quantity }))) === JSON.stringify(lines), 'This supplier invoice reference is already used.', 409)
     return previous.id
   }
-  const invoiced = new Map<string, number>()
-  for (const invoice of invoices.filter(row => row.data.order === id)) {
-    const existing: ReceiptLine[] = JSON.parse(invoice.data.lines)
-    for (const line of existing) invoiced.set(line.item, (invoiced.get(line.item) ?? 0) + line.quantity)
-  }
+  requireThat(['Partially received', 'Received'].includes(order.status), 'Record a delivery before matching a supplier invoice.')
+  const invoiced = lineQuantities(invoices.filter(row => row.data.order === id))
+  const credited = lineQuantities(entries(user.tenant).filter(row => row.kind === 'purchase-returns' && row.data.order === id && row.data.invoice))
   const ordered = purchaseLines(order)
   const matches = lines.map(line => {
     const item = ordered.find(candidate => candidate.item === line.item)
-    requireThat(item && line.quantity <= item.received - (invoiced.get(line.item) ?? 0), 'Invoice quantities exceed the received quantities available to match.')
+    requireThat(item && line.quantity <= item.received - (invoiced.get(line.item) ?? 0) + (credited.get(line.item) ?? 0), 'Invoice quantities exceed the received quantities available to match.')
     return { ...line, unitCost: item.unitCost }
   })
   const total = matches.reduce((sum, line) => sum + line.quantity * minorUnits(line.unitCost), 0)
@@ -751,6 +749,7 @@ export function markSupplierInvoicePaid(user: Actor, id: string, reference: unkn
   }
   requireThat(invoice.status === 'Matched', 'Invoice unavailable.')
   invoice.status = 'Paid'
+  invoice.data.paidMinor = String(Number(invoice.data.amountMinor) - supplierCreditTotal(entries(user.tenant), id))
   invoice.data.paymentReference = reference.trim()
   invoice.data.paidAt = new Date().toISOString()
   update(user.tenant, invoice)
@@ -859,18 +858,42 @@ export function recordPurchaseReturn(user: Actor, id: string, input: Record<stri
   requireThat(order.kind === 'purchase-orders', 'Purchase order unavailable.')
   const { reference, reason } = input
   requireThat(typeof reference === 'string' && reference.trim() && reference.length <= 120 && typeof reason === 'string' && reason.trim() && reason.length <= 250, 'Enter a return reference and reason.')
+  const { invoice: invoiceId, creditReference } = input
+  const hasCredit = !!invoiceId || !!creditReference
+  if (hasCredit) requireThat(isManager(user), 'Only management can record a return with a supplier credit note.', 403)
+  let invoice: Entry | undefined
+  let credit = ''
+  if (hasCredit) {
+    requireThat(typeof invoiceId === 'string' && typeof creditReference === 'string' && creditReference.trim() && creditReference.length <= 120, 'Choose an invoice and enter its supplier credit note reference.')
+    invoice = accessible(user, invoiceId)
+    requireThat(invoice.kind === 'supplier-invoices' && invoice.data.order === order.id, 'Choose an invoice matched to this purchase order.')
+    credit = creditReference.trim()
+  }
   const lines = checkedReceiptLines(input.lines)
   const rows = entries(user.tenant)
-  const previous = rows.filter(row => row.kind === 'purchase-returns' && row.data.receipt === id)
+  const orderReturns = rows.filter(row => row.kind === 'purchase-returns' && row.data.order === order.id)
+  const previous = orderReturns.filter(row => row.data.receipt === id)
   const duplicate = previous.find(row => row.title.toLowerCase() === reference.trim().toLowerCase())
   if (duplicate) {
-    requireThat(duplicate.data.reason === reason.trim() && JSON.stringify(sortedLines(receiptLines(duplicate))) === JSON.stringify(lines), 'This return reference is already used.', 409)
+    requireThat(duplicate.data.reason === reason.trim() && (duplicate.data.invoice ?? '') === (invoice?.id ?? '') &&
+      (duplicate.data.creditReference ?? '').toLowerCase() === credit.toLowerCase() &&
+      JSON.stringify(sortedLines(receiptLines(duplicate))) === JSON.stringify(lines), 'This return reference is already used.', 409)
     return duplicate.id
   }
-  const billed = new Map<string, number>()
-  for (const invoice of rows.filter(row => row.kind === 'supplier-invoices' && row.data.order === order.id)) {
-    for (const line of receiptLines(invoice)) billed.set(line.item, (billed.get(line.item) ?? 0) + line.quantity)
+  let creditMinor = 0
+  if (invoice) {
+    requireThat(!rows.some(row => row.kind === 'purchase-returns' && row.data.supplier === order.data.supplier &&
+      row.data.creditReference?.toLowerCase() === credit.toLowerCase()), 'This supplier credit note reference is already used.', 409)
+    const remaining = lineQuantities(orderReturns.filter(row => row.data.invoice === invoice.id))
+    const invoiced: InvoiceLine[] = JSON.parse(invoice.data.lines)
+    for (const line of lines) {
+      const match = invoiced.find(item => item.item === line.item)
+      requireThat(match && line.quantity <= match.quantity - (remaining.get(line.item) ?? 0), 'Credit quantities exceed the remaining quantities on this invoice.')
+      creditMinor += line.quantity * minorUnits(match.unitCost)
+    }
   }
+  const billed = lineQuantities(rows.filter(row => row.kind === 'supplier-invoices' && row.data.order === order.id))
+  const credited = lineQuantities(orderReturns.filter(row => row.data.invoice))
   const received = receiptLines(receipt)
   const ordered = purchaseLines(order)
   const quantities = new Map(lines.map(line => [line.item, line.quantity]))
@@ -878,7 +901,9 @@ export function recordPurchaseReturn(user: Actor, id: string, input: Record<stri
     const fromReceipt = received.find(item => item.item === line.item)?.quantity ?? 0
     const alreadyReturned = previous.reduce((sum, row) => sum + (receiptLines(row).find(item => item.item === line.item)?.quantity ?? 0), 0)
     const orderReceived = ordered.find(item => item.item === line.item)?.received ?? 0
-    requireThat(line.quantity <= fromReceipt - alreadyReturned && line.quantity <= orderReceived - (billed.get(line.item) ?? 0), 'Return exceeds unbilled quantities from this receipt. Resolve any matched supplier invoice before returning billed goods.')
+    requireThat(line.quantity <= fromReceipt - alreadyReturned && line.quantity <= orderReceived, 'Return exceeds the available quantities from this receipt.')
+    if (!invoice) requireThat(line.quantity <= orderReceived - (billed.get(line.item) ?? 0) + (credited.get(line.item) ?? 0),
+      'Return exceeds unbilled quantities from this receipt. Record a supplier credit note for billed goods.')
     adjustStock(user, line.item, -line.quantity, 'Supplier return ' + reference.trim())
   }
   const updated = ordered.map(line => ({ ...line, received: line.received - (quantities.get(line.item) ?? 0) }))
@@ -888,8 +913,13 @@ export function recordPurchaseReturn(user: Actor, id: string, input: Record<stri
   update(user.tenant, order)
   const returned = add(user.tenant, 'purchase-returns', reference.trim(), 'Recorded', {
     receipt: id, order: order.id, date: qatarDate(), reason: reason.trim(), lines: JSON.stringify(lines),
+    ...(invoice ? { invoice: invoice.id, supplier: order.data.supplier, creditReference: credit, creditMinor: String(creditMinor) } : {}),
   })
-  audit(user.tenant, user.id, 'purchase:return', returned)
+  if (invoice?.status === 'Matched' && supplierCreditTotal(orderReturns, invoice.id) + creditMinor === Number(invoice.data.amountMinor)) {
+    invoice.status = 'Credited'
+    update(user.tenant, invoice)
+  }
+  audit(user.tenant, user.id, invoice ? 'purchase:return-credited' : 'purchase:return', returned)
   return returned
 }
 

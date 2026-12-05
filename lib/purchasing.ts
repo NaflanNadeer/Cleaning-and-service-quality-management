@@ -15,3 +15,18 @@ export function receiptLines(receipt: Entry): ReceiptLine[] {
 export function sortedLines<T extends ReceiptLine>(lines: T[]) {
   return [...lines].sort((a, b) => a.item.localeCompare(b.item))
 }
+
+export function lineQuantities(records: Entry[]) {
+  const quantities = new Map<string, number>()
+  for (const record of records) {
+    for (const line of receiptLines(record)) {
+      quantities.set(line.item, (quantities.get(line.item) ?? 0) + line.quantity)
+    }
+  }
+  return quantities
+}
+
+export function supplierCreditTotal(returns: Entry[], invoiceId: string) {
+  return returns.filter(record => record.kind === 'purchase-returns' && record.data.invoice === invoiceId)
+    .reduce((total, record) => total + Number(record.data.creditMinor), 0)
+}

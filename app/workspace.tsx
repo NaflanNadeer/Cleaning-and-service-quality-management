@@ -1,7 +1,7 @@
 'use client'
 
 import PurchaseLineInputs from './purchase-lines'
-import { purchaseLines, receiptLines, type ReceiptLine } from '../lib/purchasing'
+import { lineQuantities, purchaseLines, receiptLines, supplierCreditTotal } from '../lib/purchasing'
 import { delegatedRoles, rolePermissions } from '../lib/roles'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, Building2, CalendarDays, CalendarRange, ChartNoAxesCombined, Check, ChevronDown, CircleCheck, ClipboardCheck, ClipboardList, Clock3, FileCheck2, GraduationCap, LayoutGrid, LogOut, MapPin, Menu, Package, Plus, QrCode, Search, Settings, Shield, Sparkles, TriangleAlert, UsersRound, Wallet, Wrench, X, MessageSquare, ListChecks, LocateFixed, Layers3 } from 'lucide-react'
@@ -376,6 +376,12 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   ]
   function recordActions(row: Entry): ReactNode {
     const pending = pendingIds.includes(row.id)
+    const orderInvoices = ['purchase-orders', 'purchase-receipts'].includes(row.kind)
+      ? rows('supplier-invoices').filter(invoice => invoice.data.order === (row.kind === 'purchase-orders' ? row.id : row.data.order))
+      : []
+    const orderCredits = row.kind === 'purchase-orders' ? rows('purchase-returns').filter(item => item.data.order === row.id && item.data.invoice) : []
+    const billed = lineQuantities(orderInvoices)
+    const credited = lineQuantities(orderCredits)
     const slaResult = row.data.slaDueAt ? row.data.slaException ? 'Approved exception'
       : row.data.slaCompletedAt ? row.data.slaCompletedAt <= row.data.slaDueAt ? 'Met' : 'Breached'
       : row.data.slaDueAt < new Date().toISOString() ? 'Breached' : 'Pending' : ''
@@ -475,8 +481,8 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         }}><h3>Match supplier invoice</h3><label>Invoice reference<input name="reference" required maxLength={120} /></label>
         <label>Invoice date<input name="date" type="date" defaultValue={today} required /></label>
         {purchaseLines(row).filter(line => line.received > 0).map(line => {
-          const billed = rows('supplier-invoices').filter(invoice => invoice.data.order === row.id).reduce((quantity, invoice) => quantity + ((JSON.parse(invoice.data.lines) as ReceiptLine[]).find(item => item.item === line.item)?.quantity ?? 0), 0)
-          return <label key={line.item}>{named(line.item)} · {line.received - billed} available to match<input name={'invoice-' + line.item} type="number" min={0} max={Math.min(1_000_000, line.received - billed)} placeholder="0" /></label>
+          const available = line.received - (billed.get(line.item) ?? 0) + (credited.get(line.item) ?? 0)
+          return <label key={line.item}>{named(line.item)} · {available} available to match<input name={'invoice-' + line.item} type="number" min={0} max={Math.min(1_000_000, available)} placeholder="0" /></label>
         })}
         <label>Invoice total (QAR)<input name="amount" inputMode="decimal" required /></label>
         <button className="button primary" disabled={busy}>Match invoice</button></form>}
@@ -487,16 +493,25 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           event.preventDefault()
           const form = formValues(event.currentTarget)
           const lines = receiptLines(row).map(line => ({ item: line.item, quantity: Number(form['return-' + line.item]) })).filter(line => line.quantity > 0)
-          void run({ action: 'purchase-return', id: row.id, reference: form.reference, reason: form.reason, lines }, result => {
+          void run({ action: 'purchase-return', id: row.id, reference: form.reference, reason: form.reason, invoice: form.invoice, creditReference: form.creditReference, lines }, result => {
             if (typeof result.id === 'string') { navigate('purchase-returns'); setSelected(result.id) }
           }, 'Supplier return recorded.')
-        }}><h3>Return unbilled stock</h3>
+        }}><h3>{manager ? 'Return stock' : 'Return unbilled stock'}</h3>
           <label>Return reference<input name="reference" required maxLength={120} /></label>
           {receiptLines(row).map(line => <label key={line.item}>{named(line.item)}<input name={'return-' + line.item} type="number" min={0} max={line.quantity} placeholder="0" /></label>)}
           <label>Reason<input name="reason" required maxLength={250} /></label>
+          {manager && orderInvoices.length > 0 && <>
+            <label>Invoice for billed goods<select name="invoice"><option value="">Unbilled goods</option>{orderInvoices.map(invoice => <option key={invoice.id} value={invoice.id}>{invoice.title}</option>)}</select></label>
+            <label>Supplier credit note reference<input name="creditReference" maxLength={120} /></label>
+          </>}
           <button className="button secondary" disabled={busy}>Record return</button>
         </form>}
-        {row.kind === 'supplier-invoices' && row.data.paymentReference && <p>Payment reference {row.data.paymentReference}</p>}
+        {row.kind === 'purchase-returns' && row.data.invoice && <p>Credit note {row.data.creditReference} · {named(row.data.invoice)} · {currency(Number(row.data.creditMinor) / 100)}</p>}
+        {row.kind === 'supplier-invoices' && rows('purchase-returns').filter(item => item.data.invoice === row.id).map(item =>
+          <p key={item.id}>Credit note {item.data.creditReference} · {currency(Number(item.data.creditMinor) / 100)}</p>
+        )}
+        {row.kind === 'supplier-invoices' && row.status === 'Matched' && <p>Balance due {currency((Number(row.data.amountMinor) - supplierCreditTotal(entries, row.id)) / 100)}</p>}
+        {row.kind === 'supplier-invoices' && row.data.paymentReference && <p>Payment reference {row.data.paymentReference} · {currency(Number(row.data.paidMinor ?? row.data.amountMinor) / 100)}</p>}
         {row.kind === 'supplier-invoices' && row.status === 'Matched' && (manager || user.role === 'finance-officer') && <form className="form" onSubmit={event => {
           event.preventDefault()
           void run({ action: 'supplier-invoice-paid', id: row.id, reference: formValues(event.currentTarget).reference })

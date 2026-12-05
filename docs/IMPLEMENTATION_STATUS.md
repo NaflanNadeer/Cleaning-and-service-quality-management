@@ -8,13 +8,15 @@
 | Company records | Customers, hierarchical locations, workforce, service catalogue, effective-dated contract amendments, manual and opt-in automatic renewal drafts, shifts and attendance |
 | Service operations | Ad hoc work orders, daily and weekly recurrence with closure dates and operating weekdays, deduplication, typed and conditional checklist fields with immutable revisions, authenticated QR links with integrated camera scanning and private before/after photos, and encrypted per-device employee task downloads with overnight offline access and queued submissions with private photo evidence and per-submission review of cross-device sync conflicts |
 | Quality and customers | Weighted inspection templates with critical failure override, independent reinspection, corrective actions, customer requests, elapsed or Qatar working-hours response and correction deadlines, approved SLA exceptions and owner escalation, contract quality targets, published location report snapshots and tenant-branded PDF downloads |
-| Resources | Inventory adjustments, atomic stock transfers, multi-line supplier purchase orders, partial stock receipts, unbilled stock returns, and receipt-matched supplier invoices with external payment reconciliation, equipment maintenance history, versioned safety documents with independent approval and private PDFs, incident tracking, bulk training assignment, assessments and recurring certification assignments |
+| Resources | Inventory adjustments, atomic stock transfers, multi-line supplier purchase orders, partial stock receipts, unbilled stock returns, billed returns with supplier credit notes, and receipt-matched supplier invoices with external payment reconciliation, equipment maintenance history, versioned safety documents with independent approval and private PDFs, incident tracking, bulk training assignment, assessments and recurring certification assignments |
 | Reporting | Dashboard, service CSV, browser-printable report, monthly contract contribution estimates and site-level on-time completion |
 | SaaS operations | Trial and plan quotas, MFA-gated console for plan changes, invoice records, optional Stripe-hosted invoice payments and external-payment reconciliation, scoped in-app notifications and optional opt-in SMTP delivery with quiet hours, audit events, SQLite backup and restore validation, Dockerfile |
 | Intelligence | Tenant-scoped operational analysis using database counts, optional OpenAI draft summaries using aggregate counts only, and per-workspace usage limits |
 | Qatar | Operational dates use Asia/Qatar, money is entered and displayed in QAR, address fields include zone, street and building, and Arabic with RTL is available for the dashboard, navigation, catalogue form labels and selected screens |
 
 Set an automatic renewal draft term in days on a contract to opt in. During the 30 days before the term ends, the scheduler creates one draft starting the day after expiry and alerts management. Management can activate or cancel it. Cancelling the automatic draft leaves manual renewal available.
+
+Managers can attach a supplier credit note to a billed stock return. Credits reduce the outstanding invoice balance and reopen order quantities for replacement. A credit recorded after payment preserves the original payment record.
 
 The current implementation uses Next.js and TypeScript with SQLite for local or persistent-host use and PostgreSQL for Vercel and Neon. It uses tenant-filtered SQL for records and resolves linked IDs under the applicable tenant and user scope. Business records are stored as typed-by-module JSON payloads with relational tenant membership, attachment and occurrence constraints. The M0 documents describe the target design.
 
@@ -24,7 +26,7 @@ The current implementation uses Next.js and TypeScript with SQLite for local or 
 - Complete Arabic form and message translations, RTL coverage across all printed views, advanced working-hour calendars and additional workforce languages.
 - Supervisor reconciliation of conflicting evidence across devices and larger evidence support.
 - Custom SLA escalation chains and automatic activation of contract renewals. Renewal drafts link to prior terms and require management approval.
-- Supplier credit notes for billed stock returns and accounting-system synchronization.
+- Accounting-system synchronization and supplier refund reconciliation.
 - Advanced analytics and full profitability accounting, WhatsApp and web-push automation.
 - Live payment onboarding and end-to-end provider verification, automated invoicing and tax rules, richer platform administration and feature entitlements, broader AI assistants and Saqrih integrations.
 - Production Neon deployment verification and load testing, hosting recovery drill, security review and commercial deployment.

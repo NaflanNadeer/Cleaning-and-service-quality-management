@@ -726,6 +726,28 @@ test('multi-line purchase receipts and matched supplier invoices preserve quanti
   assert.equal(state.find(row => row.id === order).status, 'Received')
   assert.equal(state.find(row => row.id === matched.id).status, 'Paid')
   assert.equal(state.find(row => row.id === matched.id).data.amountMinor, '2760')
+  const creditedReturn = {
+    ...returnStock, reference: 'RET-CREDITED', invoice: matched.id, creditReference: 'CN-001',
+    lines: [{ item: first, quantity: 4 }],
+  }
+  await finance.send(creditedReturn, 403)
+  const credit = await owner.send(creditedReturn)
+  assert.equal((await owner.send(creditedReturn)).id, credit.id)
+  await owner.send({ ...creditedReturn, reference: 'RET-DUPLICATE' }, 409)
+  const creditState = (await (await owner.get()).json()).entries
+  assert.equal(creditState.find(row => row.id === credit.id).data.creditMinor, '900')
+  assert.equal(creditState.find(row => row.id === first).data.quantity, '0')
+  assert.equal(creditState.find(row => row.id === matched.id).status, 'Paid')
+  const replacement = { ...invoice, reference: 'INV-REPLACEMENT', amount: '9.00', lines: creditedReturn.lines }
+  await finance.send(replacement, 400)
+  const replacementReceipt = await owner.send({ ...receipt, reference: 'Credit replacement delivery', lines: creditedReturn.lines })
+  const replaced = await finance.send(replacement)
+  assert.ok(replaced.id)
+  await finance.send({ ...replacement, reference: 'INV-EXCESS' }, 400)
+  await owner.send({ ...creditedReturn, id: replacementReceipt.id, invoice: replaced.id, reference: 'RET-REPLACEMENT', creditReference: 'CN-002' })
+  const creditedInvoice = (await (await owner.get()).json()).entries.find(row => row.id === replaced.id)
+  assert.equal(creditedInvoice.status, 'Credited')
+  await finance.send({ action: 'supplier-invoice-paid', id: replaced.id, reference: 'no-balance' }, 400)
 })
 
 test('team leaders can reassign open work only within their own team', async () => {
