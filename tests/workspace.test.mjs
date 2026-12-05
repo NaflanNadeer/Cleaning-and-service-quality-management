@@ -429,3 +429,88 @@ test('purchase receipts are idempotent, safety approval is independent, and trai
   assert.equal(final.find(row => row.id === training).status, 'Completed')
   assert.equal(final.filter(row => row.kind === 'purchase-receipts').length, 2)
 })
+
+test('one identity switches only between accepted memberships without inheriting tenant access', async () => {
+  const owner = client()
+  const worker = client()
+  const unrelated = client()
+  const password = 'synthetic-multi-workspace-password'
+  const email = 'multi-workspace@example.test'
+  await worker.send({ action: 'register', name: 'Personal company', email, password })
+  await owner.send({ action: 'register', name: 'Second company', email: 'second-company@example.test', password })
+  await unrelated.send({ action: 'register', name: 'Third company', email: 'third-company@example.test', password })
+  const personal = (await (await worker.get()).json()).user.id
+  const other = (await (await unrelated.get()).json()).user.id
+  const create = async (module, fields) => (await owner.send({ action: 'create', module, ...fields })).id
+  const customer = await create('customers', { title: 'Second company customer', contact: 'Example', email: 'secondary-customer@example.test' })
+  const site = await create('sites', { title: 'Second company site', customer, kind: 'Site' })
+  const employee = await create('workforce', { title: 'Second company employee', email, team: 'Cleaning', site })
+  const { token } = await owner.send({ action: 'invite', role: 'employee', scope: employee, email })
+  const pending = (await (await owner.get()).json()).accounts.find(account => account.email === email)
+  assert.equal(pending.pending, 1)
+  await worker.send({ action: 'switch-workspace', id: pending.id }, 404)
+  await worker.send({ action: 'redeem-link', token, purpose: 'invite' })
+  await worker.send({ action: 'redeem-link', token, purpose: 'invite' }, 400)
+  await worker.send({ action: 'switch-workspace', id: other }, 404)
+  await worker.send({ action: 'switch-workspace', id: pending.id, expectedWorkspace: personal })
+  const joined = await (await worker.get()).json()
+  assert.equal(joined.user.email, email)
+  assert.equal(joined.user.role, 'employee')
+  assert.equal(joined.workspaces.length, 2)
+  assert.ok(!joined.entries.some(row => row.id === customer))
+  await worker.send({ action: 'create', module: 'customers', expectedWorkspace: personal }, 409)
+  await owner.send({ action: 'revoke', id: pending.id })
+  assert.equal((await worker.get()).status, 401)
+  await worker.send({ action: 'login', email, password })
+  assert.equal((await (await worker.get()).json()).user.id, personal)
+  await worker.send({ action: 'create-workspace', name: 'New company', expectedWorkspace: personal })
+  const created = await (await worker.get()).json()
+  assert.equal(created.user.name, 'New company')
+  assert.equal(created.user.role, 'owner')
+  assert.equal(created.workspaces.length, 2)
+})
+
+test('operations intelligence is tenant-scoped and works with no external provider', async () => {
+  const workspace = client()
+  const password = 'synthetic-operations-intelligence'
+  await workspace.send({ action: 'register', name: 'Analysis workspace', email: 'analysis-owner@example.test', password })
+  const customer = (await workspace.send({ action: 'create', module: 'customers', title: 'Analysis customer', contact: 'Test contact', email: 'analysis-contact@example.test' })).id
+  const site = (await workspace.send({ action: 'create', module: 'sites', title: 'Analysis site', kind: 'Site', customer })).id
+  await workspace.send({ action: 'create', module: 'inventory', title: 'Gloves', unit: 'box', quantity: '1', minimum: '5', site })
+  const { insight } = await workspace.send({ action: 'insight', mode: 'supplies' })
+  assert.equal(insight.generated, false)
+  assert.equal(insight.matching, 1)
+  assert.equal(insight.sites[0].location, 'Analysis site')
+  assert.equal(insight.sites[0].lowStock, 1)
+  await workspace.send({ action: 'insight', mode: '__proto__' }, 400)
+  const other = client()
+  await other.send({ action: 'register', name: 'Unrelated analysis workspace', email: 'other-analysis@example.test', password })
+  assert.equal((await other.send({ action: 'insight', mode: 'supplies' })).insight.matching, 0)
+})
+
+test('contract SLA snapshots responses, exceptions and quality without exposing them to customers', async () => {
+  const owner = client()
+  const customerUser = client()
+  const password = 'synthetic-contract-sla-password'
+  await owner.send({ action: 'register', name: 'SLA workspace', email: 'sla-owner@example.test', password })
+  const create = async (module, fields) => (await owner.send({ action: 'create', module, ...fields })).id
+  const customer = await create('customers', { title: 'SLA customer', contact: 'Example', email: 'sla-contact@example.test' })
+  const root = await create('sites', { title: 'Contract site', customer, kind: 'Site' })
+  const child = await create('sites', { title: 'Contract room', customer, kind: 'Room', parent: root })
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const contract = await create('contracts', { title: 'Service agreement', site: root, start: date, end: date, target: '98', qualityTarget: '95', responseMinutes: '30', correctionMinutes: '60', urgentCorrectionMinutes: '20', amount: '1000.00', scope: 'Cleaning' })
+  await owner.send({ action: 'status', id: contract, status: 'Active' })
+  const request = await create('requests', { title: 'Contract request', site: child, priority: 'Urgent', details: 'Follow up with the customer.' })
+  await owner.send({ action: 'status', id: request, status: 'In review' })
+  await owner.send({ action: 'sla-exception', id: request, reason: 'Customer confirmed alternate response period.' })
+  await owner.send({ action: 'sla-exception', id: request, reason: 'Attempted replacement.' }, 400)
+  await owner.send({ action: 'provision', role: 'customer', scope: customer, email: 'sla-customer-user@example.test', password })
+  await customerUser.send({ action: 'login', email: 'sla-customer-user@example.test', password })
+  const viewed = (await (await customerUser.get()).json()).entries.find(row => row.id === request)
+  assert.equal(viewed.data.slaException, undefined)
+  assert.equal(viewed.data.slaContract, undefined)
+  const saved = (await (await owner.get()).json()).entries.find(row => row.id === request)
+  assert.equal(saved.data.slaContract, contract)
+  assert.ok(saved.data.slaCompletedAt < saved.data.slaDueAt)
+  assert.match(saved.data.slaException, /alternate/)
+})

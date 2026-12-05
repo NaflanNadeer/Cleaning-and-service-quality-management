@@ -1,3 +1,6 @@
+import { clearIdentitySessions, createWorkspace, identities, identityFor, memberships } from '../../../lib/workspaces'
+import { deliverySettings, updateDelivery } from '../../../lib/notification-email'
+import { insight } from '../../../lib/intelligence'
 import { recoveryEmailEnabled, sendRecoveryEmail } from '../../../lib/recovery-email'
 import { issueAccountLink, redeemAccountLink } from '../../../lib/account-links'
 import { checkoutEnabled, startCheckout } from '../../../lib/checkout'
@@ -8,11 +11,11 @@ import { after, NextRequest, NextResponse } from 'next/server'
 import QRCode from 'qrcode'
 import sharp from 'sharp'
 import { actor, hash, matches, passwordHash, startSession } from '../../../lib/auth'
-import { add, audit, db, entries, entry, transaction } from '../../../lib/db'
-import { accessible, adjustStock, assessTraining, create, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, renewContract, Rejected, requireThat, reviseChecklist, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
+import { audit, db, entries, entry, transaction } from '../../../lib/db'
+import { accessible, adjustStock, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, renewContract, Rejected, requireThat, reviseChecklist, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
 
 import { qatarDate } from '../../../lib/catalog'
-import { subscription, trialLength } from '../../../lib/subscriptions'
+import { subscription } from '../../../lib/subscriptions'
 
 export const runtime = 'nodejs'
 const cookie = 'siteops_session'
@@ -22,9 +25,13 @@ function getActor(req: NextRequest) {
   requireThat(user, 'Sign in to continue.', 401)
   return user
 }
-function session(req: NextRequest, id: string) {
+function session(req: NextRequest, id: string, retainExpiry = false) {
+  const previous = req.cookies.get(cookie)?.value
+  const priorSession = previous && retainExpiry ? db.prepare('SELECT expires FROM sessions WHERE token=? AND expires>?').get(hash(previous), Date.now()) as { expires: number } | undefined : undefined
+  if (retainExpiry) requireThat(priorSession, 'Sign in to continue.', 401)
+  if (previous) db.prepare('DELETE FROM sessions WHERE token=?').run(hash(previous))
   const response = json({ ok: true })
-  response.cookies.set(cookie, startSession(id), { httpOnly: true, sameSite: 'lax', secure: req.headers.get('origin')?.startsWith('https:') ?? (req.nextUrl.protocol === 'https:'), path: '/', maxAge: 43200 })
+  response.cookies.set(cookie, startSession(id, priorSession?.expires), { httpOnly: true, sameSite: 'lax', secure: req.headers.get('origin')?.startsWith('https:') ?? (req.nextUrl.protocol === 'https:'), path: '/', maxAge: priorSession ? Math.max(1, Math.ceil((priorSession.expires - Date.now()) / 1000)) : 43200 })
   return response
 }
 function errorResponse(error: unknown) {
@@ -86,16 +93,26 @@ export async function GET(req: NextRequest) {
     const location = query.get('location')
     const scopedSite = location ? rows.find(row => row.kind === 'sites' && row.data.qr === location && row.status === 'Active')?.id : undefined
     if (location) requireThat(scopedSite, 'This location QR is unavailable to your account.', 404)
-    const accounts = user.role === 'owner' ? db.prepare("SELECT id,email,CASE WHEN role='manager' AND scope<>'' THEN 'supervisor' ELSE role END AS role,active,password='' AS pending FROM accounts WHERE tenant=? AND id<>? ORDER BY email").all(user.tenant, user.id) : []
+    const accounts = user.role === 'owner' ? db.prepare(`
+      SELECT a.id,COALESCE(root.email,a.email) AS email,CASE WHEN a.role='manager' AND a.scope<>'' THEN 'supervisor' ELSE a.role END AS role,
+      a.active,CASE WHEN l.account IS NULL THEN a.password='' ELSE l.accepted=0 END AS pending
+      FROM accounts a LEFT JOIN workspace_links l ON l.account=a.id LEFT JOIN accounts root ON root.id=l.identity
+      WHERE a.tenant=? AND a.id<>? ORDER BY 2
+    `).all(user.tenant, user.id) : []
     const events = isManager(user) ? db.prepare('SELECT action,entry,at FROM audit WHERE tenant=? ORDER BY id DESC LIMIT 15').all(user.tenant) : []
+    const identity = identityFor(user.id)
     return json({
-      user: { id: user.id, mfa: !!db.prepare('SELECT 1 FROM second_factors WHERE account=? AND enabled=1').get(user.id), name: user.name, role: isSiteSupervisor(user) ? 'supervisor' : user.role, email: user.demo ? '' : user.email, demo: !!user.demo },
+      workspaces: memberships(identity).map(item => ({ id: item.id, name: item.name, role: item.role === 'manager' && item.scope ? 'supervisor' : item.role })),
+      user: { id: user.id, mfa: !!db.prepare('SELECT 1 FROM second_factors WHERE account=? AND enabled=1').get(identity), name: user.name, role: isSiteSupervisor(user) ? 'supervisor' : user.role, email: user.demo ? '' : user.email, demo: !!user.demo },
       entries: rows.map(row => {
         const { qr: locationToken, ...data } = row.data
+        if (user.role === 'customer' && row.kind === 'requests') {
+          return { ...row, data: { site: data.site, priority: data.priority, details: data.details, ...(data.resolution ? { resolution: data.resolution } : {}) } }
+        }
         if (isSiteSupervisor(user) && row.kind === 'workforce') return { ...row, data: { team: data.team, site: data.site } }
         return { ...row, data: locationToken && isManager(user) ? { ...data, hasQr: 'true' } : data }
       }),
-      accounts, events, scopedSite,
+      accounts, events, scopedSite, notificationSettings: user.demo ? undefined : deliverySettings(user.id), aiPolish: isManager(user) && !!process.env.SITEOPS_OPENAI_KEY && !user.demo,
       billing: user.role === 'owner' && !user.demo ? { checkout: checkoutEnabled(), invoices: db.prepare('SELECT id,plan,amount_minor AS amount,period,paid,reference FROM invoices WHERE tenant=? ORDER BY period DESC LIMIT 100').all(user.tenant) } : undefined, notifications: db.prepare('SELECT event_key AS id,message,created,read FROM notifications WHERE account=? ORDER BY created DESC LIMIT 40').all(user.id), subscription: isManager(user) ? subscription(user.tenant, user.demo) : undefined,
     })
   } catch (error) { return errorResponse(error) }
@@ -187,6 +204,8 @@ export async function POST(req: NextRequest) {
         form = await new Response(new Uint8Array(bytes), { headers: { 'Content-Type': req.headers.get('content-type')! } }).formData()
       } catch { throw new Rejected('Invalid upload.') }
       if (form.get('action') === 'field-submit') return await submitField(req, form)
+      const expected = form.get('expectedWorkspace')
+      if (expected !== null) requireThat(expected === getActor(req).id, 'Workspace changed in another tab. Reopen this page.', 409)
       const id = String(form.get('id') || '')
       const file = form.get('file')
       if (form.get('action') === 'safety-attachment') {
@@ -252,31 +271,27 @@ export async function POST(req: NextRequest) {
       }
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
       const password = typeof body.password === 'string' ? body.password : ''
-      requireThat(email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && password.length <= 128, 'Enter a valid email and password.')
+      requireThat(!email.endsWith('@membership.siteops.invalid') && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && password.length <= 128, 'Enter a valid email and password.')
       if (action === 'request-reset') {
         if (recoveryEmailEnabled()) after(() => sendRecoveryEmail(email))
         return json({ ok: true })
       }
       if (action === 'login') {
-        const account = db.prepare('SELECT id,password FROM accounts WHERE email=? AND active=1').get(email) as { id: string; password: string } | undefined
+        const account = identities(email)
         const valid = matches(password, account?.password || undefined)
         requireThat(valid && account?.password, 'Email or password is incorrect.', 401)
         return transaction(() => {
           requireThat(useSecondFactor(account.id, body.code), 'Enter a valid, unused authenticator code.', 401)
-          return session(req, account.id)
+          const available = memberships(account.id)
+          requireThat(available.length, 'Email or password is incorrect.', 401)
+          return session(req, available[0].id)
         })
       }
       const name = typeof body.name === 'string' ? body.name.trim() : ''
       requireThat(name.length >= 2 && name.length <= 100 && password.length >= 12, 'Enter a workspace name and a password of 12 to 128 characters.')
       const id = transaction(() => {
         requireThat(!db.prepare('SELECT 1 FROM accounts WHERE email=?').get(email), 'This email is already in use.', 409)
-        const tenant = randomUUID()
-        const id = randomUUID()
-        db.prepare('INSERT INTO tenants(id,name) VALUES(?,?)').run(tenant, name)
-        db.prepare("INSERT INTO accounts(id,tenant,email,password,role) VALUES(?,?,?,?,'owner')").run(id, tenant, email, passwordHash(password))
-        db.prepare("INSERT INTO subscriptions VALUES(?,'Starter',?)").run(tenant, Date.now() + trialLength)
-        add(tenant, 'preferences', 'Workspace preferences', 'Active', { currency: 'QAR', timeZone: 'Asia/Qatar' })
-        return id
+        return createWorkspace(name, { email, password: passwordHash(password) })
       })
       return session(req, id)
     }
@@ -288,7 +303,23 @@ export async function POST(req: NextRequest) {
       return response
     }
     const user = getActor(req)
+    requireThat(body.expectedWorkspace === undefined || body.expectedWorkspace === user.id, 'Workspace changed in another tab. Reopen this page.', 409)
     const id = typeof body.id === 'string' ? body.id : ''
+    if (action === 'switch-workspace' || action === 'create-workspace') {
+      return transaction(() => {
+        const current = getActor(req)
+        const identity = identityFor(current.id)
+        if (action === 'switch-workspace') {
+          requireThat(memberships(identity).some(item => item.id === id), 'Workspace unavailable.', 404)
+          return session(req, id, true)
+        }
+        const name = typeof body.name === 'string' ? body.name.trim() : ''
+        requireThat(!current.demo && name.length >= 2 && name.length <= 100, 'Enter a workspace name between 2 and 100 characters.')
+        requireThat(memberships(identity).filter(item => item.role === 'owner').length < 20, 'Workspace account limit reached.', 409)
+        return session(req, createWorkspace(name, { identity }), true)
+      })
+    }
+    if (action === 'insight') return json({ insight: await insight(user, body.mode, body.polish === true) })
     if (action === 'start-checkout') return json({ url: await startCheckout(user, id) })
     const result = transaction(() => {
       switch (action) {
@@ -297,10 +328,14 @@ export async function POST(req: NextRequest) {
           requireThat(body.account === undefined || body.account === user.id, 'Sign in with the account that started this work.', 403)
           transition(user, id, body.status, body)
           break
+        case 'sla-exception': exceptSla(user, id, body.reason); break
         case 'generate': return { count: generate(user) }
         case 'renew-contract': return { id: renewContract(user, id, body) }
         case 'revise-checklist': return { id: reviseChecklist(user, id, body.items) }
         case 'publish-report': return { id: publishReport(user, body) }
+        case 'notification-settings':
+          requireThat(!user.demo, 'Notification settings require a registered workspace.')
+          updateDelivery(user.id, body); break
         case 'read-notifications': db.prepare('UPDATE notifications SET read=1 WHERE account=? AND read=0').run(user.id); break;
         case 'transfer-stock': transferStock(user, id, body.destination, body.quantity, body.reason); break;
         case 'purchase-receipt': return { id: recordReceipt(user, id, body) }
@@ -313,7 +348,8 @@ export async function POST(req: NextRequest) {
         }
         case 'reissue-invite': {
           requireThat(user.role === 'owner', 'Permission denied.', 403)
-          requireThat(db.prepare("SELECT 1 FROM accounts WHERE tenant=? AND id=? AND active=1 AND password='' AND role<>'owner'").get(user.tenant, id), 'Invitation unavailable.', 404)
+          requireThat(db.prepare(`SELECT 1 FROM accounts a LEFT JOIN workspace_links l ON l.account=a.id
+            WHERE a.tenant=? AND a.id=? AND a.active=1 AND a.password='' AND a.role<>'owner' AND COALESCE(l.accepted,0)=0`).get(user.tenant, id), 'Invitation unavailable.', 404)
           audit(user.tenant, user.id, 'account:reissue-invitation', id)
           return { token: issueAccountLink(id, 'invite') }
         }
@@ -321,25 +357,26 @@ export async function POST(req: NextRequest) {
         case 'mfa-confirm':
         case 'mfa-disable': {
           requireThat(!user.demo, 'Authenticator setup requires a registered account.')
-          const account = db.prepare('SELECT password FROM accounts WHERE id=?').get(user.id) as { password: string }
+          const identity = identityFor(user.id)
+          const account = db.prepare('SELECT password FROM accounts WHERE id=?').get(identity) as { password: string }
           requireThat(typeof body.password === 'string' && body.password.length <= 128 && matches(body.password, account.password), 'The current password is incorrect.', 401)
-          const factor = db.prepare('SELECT secret,enabled,last_step FROM second_factors WHERE account=?').get(user.id) as { secret: string; enabled: number; last_step: number } | undefined
+          const factor = db.prepare('SELECT secret,enabled,last_step FROM second_factors WHERE account=?').get(identity) as { secret: string; enabled: number; last_step: number } | undefined
           if (action === 'mfa-start') {
             requireThat(!factor?.enabled, 'An authenticator is already enabled.')
             const secret = newTotpSecret()
-            db.prepare('INSERT OR REPLACE INTO second_factors VALUES(?,?,0,-1)').run(user.id, secret)
+            db.prepare('INSERT OR REPLACE INTO second_factors VALUES(?,?,0,-1)').run(identity, secret)
             return { secret }
           }
           if (action === 'mfa-confirm') {
             requireThat(factor && !factor.enabled, 'Start authenticator setup first.')
             const step = verifyTotp(factor.secret, body.code, -1)
             requireThat(step !== null, 'Enter a valid authenticator code.', 401)
-            db.prepare('UPDATE second_factors SET enabled=1,last_step=? WHERE account=?').run(step, user.id)
+            db.prepare('UPDATE second_factors SET enabled=1,last_step=? WHERE account=?').run(step, identity)
           } else {
-            requireThat(factor?.enabled && useSecondFactor(user.id, body.code), 'Enter a valid, unused authenticator code.', 401)
-            db.prepare('DELETE FROM second_factors WHERE account=?').run(user.id)
+            requireThat(factor?.enabled && useSecondFactor(identity, body.code), 'Enter a valid, unused authenticator code.', 401)
+            db.prepare('DELETE FROM second_factors WHERE account=?').run(identity)
           }
-          db.prepare('DELETE FROM sessions WHERE account=? AND token<>?').run(user.id, hash(req.cookies.get(cookie)?.value ?? ''))
+          clearIdentitySessions(identity, hash(req.cookies.get(cookie)?.value ?? ''))
           audit(user.tenant, user.id, action, user.id)
           break
         }

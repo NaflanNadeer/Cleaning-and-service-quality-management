@@ -79,3 +79,15 @@ Employees can open **Offline assignments** from their account profile while conn
 ### Recovery email
 
 Set `SITEOPS_SMTP_URL` and `SITEOPS_SMTP_FROM` on the persistent backend and configure `SITEOPS_PUBLIC_URL` as the canonical HTTPS frontend. SMTP transport requires TLS. Once configured, **Forgot password?** appears during sign-in. Test delivery using your provider’s test environment. Operator-issued recovery links remain available.
+
+### Multiple companies, SLAs and intelligence
+
+Use the workspace switcher to create or open companies with the same sign-in. An invitation to an existing account adds a membership after the recipient accepts the one-time link. Their password and authenticator stay the same. Membership and operational permissions remain company-specific.
+
+An active contract can define complaint response minutes, standard and urgent correction deadlines, and an inspection quality threshold. SiteOps records the applicable policy on each new record and keeps approved exceptions separate from measured results.
+
+Business workspaces can use **Operations intelligence** with database-generated metrics. To enable optional draft summaries, set `SITEOPS_OPENAI_KEY`, optionally `SITEOPS_OPENAI_MODEL`, and `SITEOPS_AI_DAILY_LIMIT` on the backend. Only aggregate counts go to the provider. Live provider use is optional and should be verified with your account.
+
+SMTP settings also enable opt-in operational email alerts from the worker. Recipients can choose quiet hours. Email alerts contain a link to SiteOps, and detailed event text stays in the app.
+
+Use `npm run restore-check -- /path/to/backup.sqlite` to check a database backup in an isolated temporary directory before a recovery drill.

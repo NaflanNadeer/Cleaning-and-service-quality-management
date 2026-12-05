@@ -4,6 +4,7 @@ import { checklistFields, inspectionCriteria, modules, qatarDate, type Entry } f
 import { contractMetrics } from './contract-metrics'
 import { notify } from './notifications'
 import { subscription } from './subscriptions'
+import { addMembership, identities } from './workspaces'
 import { passwordHash, type Actor } from './auth'
 
 export class Rejected extends Error {
@@ -67,6 +68,26 @@ function nextDay(date: string, offset: number) {
 function assertDate(value: string) {
   requireThat(/^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && nextDay(value, 0) === value, 'Enter a valid date.')
 }
+function applicableContract(tenant: string, site: string) {
+  const date = qatarDate()
+  const contracts = entries(tenant).filter(row => row.kind === 'contracts' && row.status === 'Active' && row.data.start <= date && row.data.end >= date)
+    .sort((a, b) => b.data.start.localeCompare(a.data.start) || b.created.localeCompare(a.created) || a.id.localeCompare(b.id))
+  const seen = new Set<string>()
+  let location = site
+  while (location && !seen.has(location)) {
+    seen.add(location)
+    const matched = contracts.find(contract => contract.data.site === location)
+    if (matched) return matched
+    location = entry(tenant, location)?.data.parent ?? ''
+  }
+}
+
+function slaDeadline(data: Entry['data'], contract: Entry | undefined, minutes: string | undefined) {
+  if (!contract || !minutes || Number(minutes) < 1) return
+  data.slaContract = contract.id
+  data.slaDueAt = new Date(Date.now() + Number(minutes) * 60_000).toISOString()
+}
+
 export function create(user: Actor, kind: string, input: Record<string, unknown>) {
   requireThat(isManager(user) || (isSiteSupervisor(user) && ['inspections', 'corrections', 'requests'].includes(kind)) || (user.role === 'customer' && kind === 'requests'), 'Permission denied.', 403)
   requireThat(Object.hasOwn(modules, kind), 'Unknown module.')
@@ -100,7 +121,16 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
     requireThat(days.length <= 7 && days.every(day => /^[1-7]$/.test(day)), 'Use ISO weekdays from 1 (Monday) to 7 (Sunday), separated by commas.')
     data.weekdays = [...new Set(days)].join(',')
   }
-  if (kind === 'contracts') requireThat(data.end >= data.start && Number(data.target) <= 100, 'Check contract dates and SLA target.')
+  if (kind === 'contracts') {
+    requireThat(data.end >= data.start && Number(data.target) <= 100 && (!data.qualityTarget || Number(data.qualityTarget) <= 100), 'Check contract dates and SLA targets.')
+    for (const key of ['responseMinutes', 'correctionMinutes', 'urgentCorrectionMinutes']) {
+      if (data[key] !== undefined) requireThat(Number(data[key]) >= 1 && Number(data[key]) <= 43_200, 'SLA duration must be between 1 minute and 30 days.')
+    }
+  }
+  if (kind === 'requests' || kind === 'corrections') {
+    const contract = applicableContract(user.tenant, data.site)
+    slaDeadline(data, contract, kind === 'requests' ? contract?.data.responseMinutes : contract?.data.correctionMinutes)
+  }
   if (kind === 'checklists') {
     data.items = checklistItems(data.items)
     data.version = '1'
@@ -151,6 +181,12 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
     }
     status = data.critical === 'Yes' || Number(data.score) < Number(data.threshold ?? 85) ? 'Failed' : 'Passed'
     data.site = work.data.site
+    const contract = applicableContract(user.tenant, data.site)
+    if (contract?.data.qualityTarget !== undefined) {
+      data.slaContract = contract.id
+      data.slaQualityTarget = contract.data.qualityTarget
+      data.slaQualityResult = data.critical === 'No' && Number(data.score) >= Number(contract.data.qualityTarget) ? 'Met' : 'Breached'
+    }
     data.employee = work.data.employee
     data.inspector = user.id
   }
@@ -169,11 +205,15 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
     const correction = accessible(user, data.reinspection)
     correction.data.reinspection = id
     correction.status = status === 'Passed' ? 'Verified' : 'Open'
+    if (correction.status === 'Verified') correction.data.slaCompletedAt = new Date().toISOString()
     update(user.tenant, correction)
     audit(user.tenant, user.id, 'correction:reinspected', correction.id)
   }
   if (kind === 'inspections' && status === 'Failed' && !data.reinspection) {
-    const correction = add(user.tenant, 'corrections', 'Rework · ' + title, 'Open', { inspection: id, site: data.site, employee: data.employee, date: nextDay(qatarDate(), 1), notes: data.notes })
+    const details = { inspection: id, site: data.site, employee: data.employee, date: nextDay(qatarDate(), 1), notes: data.notes }
+    const contract = applicableContract(user.tenant, data.site)
+    slaDeadline(details, contract, data.critical === 'Yes' ? contract?.data.urgentCorrectionMinutes || contract?.data.correctionMinutes : contract?.data.correctionMinutes)
+    const correction = add(user.tenant, 'corrections', 'Rework · ' + title, 'Open', details)
     notify(user.tenant, { role: 'employee', scope: data.employee }, 'correct:' + correction, 'You have a new corrective action: ' + title)
   }
   if (data.employee && ['work', 'shifts', 'corrections', 'training'].includes(kind)) {
@@ -241,6 +281,9 @@ export function transition(user: Actor, id: string, target: unknown, input: Reco
   }
   if (row.kind === 'corrections' && next === 'Ready for review') {
     notify(user.tenant, { role: 'management' }, 'review:' + id, 'Correction ready for review: ' + row.title)
+  }
+  if ((row.kind === 'requests' && next === 'In review') || (row.kind === 'corrections' && next === 'Verified')) {
+    row.data.slaCompletedAt = new Date().toISOString()
   }
   row.status = next
   update(user.tenant, row)
@@ -346,10 +389,20 @@ export function provision(user: Actor, input: Record<string, unknown>, invite = 
   const storedRole = role === 'supervisor' ? 'manager' : role
   const scope = typeof input.scope === 'string' ? input.scope : ''
   requireThat(['manager', 'supervisor', 'employee', 'customer'].some(value => value === role), 'Invalid role.')
-  requireThat(email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'Invalid email.')
+  requireThat(!email.endsWith('@membership.siteops.invalid') && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'Invalid email.')
   requireThat(invite || (typeof password === 'string' && password.length >= 12 && password.length <= 128), 'Use a password of 12 to 128 characters.')
   if (role !== 'manager') requireThat(entry(user.tenant, scope)?.kind === (role === 'employee' ? 'workforce' : role === 'supervisor' ? 'sites' : 'customers'), 'Choose a valid record for account access.')
-  requireThat(!db.prepare('SELECT 1 FROM accounts WHERE email=?').get(email), 'This email is already in use.', 409)
+  const existing = identities(email)
+  if (existing) {
+    requireThat(invite, 'Use an invitation for an existing SiteOps account.', 409)
+    const duplicate = db.prepare(`SELECT 1 FROM accounts a LEFT JOIN workspace_links l ON l.account=a.id
+      WHERE a.tenant=? AND (a.id=? OR l.identity=?)`).get(user.tenant, existing.id, existing.id)
+    requireThat(!duplicate, 'This email already has a workspace account or invitation.', 409)
+    const id = addMembership(user.tenant, existing.id, String(storedRole), role === 'manager' ? '' : scope, false)
+    audit(user.tenant, user.id, 'account:invite', id)
+    return id
+  }
+  requireThat(!db.prepare('SELECT 1 FROM accounts WHERE email=?').get(email), 'This email already has a pending invitation.', 409)
   const id = randomUUID()
   db.prepare('INSERT INTO accounts(id,tenant,email,password,role,scope) VALUES(?,?,?,?,?,?)').run(id, user.tenant, email, invite ? '' : passwordHash(String(password)), String(storedRole), role === 'manager' ? '' : scope)
   audit(user.tenant, user.id, invite ? 'account:invite' : 'account:provision', id)
@@ -388,6 +441,10 @@ export function notifyUpcomingAndOverdue(user: Actor) {
   const rows = entries(user.tenant)
   for (const row of rows) {
     const date = row.data.date
+    if (row.data.slaDueAt && !row.data.slaCompletedAt && !row.data.slaException &&
+      row.data.slaDueAt < new Date().toISOString()) {
+      notify(user.tenant, { role: 'management' }, 'sla-deadline:' + row.id, 'Contract response deadline breached: ' + row.title)
+    }
     if (row.kind === 'contracts' && row.status === 'Active') {
       const lead = nextDay(today, 30)
       if (row.data.end <= lead && !row.data.successor) notify(user.tenant, { role: 'management' }, 'contract-renewal:' + row.id, 'Contract renewal due ' + row.data.end + ': ' + row.title)
@@ -518,4 +575,15 @@ export function assessTraining(user: Actor, id: string, input: Record<string, un
   update(user.tenant, training)
   audit(user.tenant, user.id, 'training:assessment:' + (passed ? 'passed' : 'failed'), id)
   if (passed) transition(user, id, 'Completed', {})
+}
+
+export function exceptSla(user: Actor, id: string, reason: unknown) {
+  requireThat(isManager(user), 'Permission denied.', 403)
+  const row = accessible(user, id)
+  requireThat(['requests', 'corrections'].includes(row.kind) && row.data.slaDueAt && !row.data.slaException, 'No SLA deadline is available for an exception.')
+  requireThat(typeof reason === 'string' && reason.trim() && reason.length <= 1000, 'Enter an exception reason.')
+  row.data.slaException = reason.trim()
+  row.data.slaExceptionAt = new Date().toISOString()
+  update(user.tenant, row)
+  audit(user.tenant, user.id, 'sla:exception-approved', id)
 }

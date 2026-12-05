@@ -27,3 +27,6 @@
 .field-tasks{display:grid;gap:10px}
 .field-task{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid var(--line);padding:12px 0}
 .field-task p{margin-block:5px 0;color:var(--muted);font-size:13px}
+button.workspace-switch{width:calc(100% - 24px);text-align:start;color:inherit}
+button.workspace-switch>svg{margin-inline-start:auto;flex-shrink:0}
+.qr-camera{display:block;width:100%;max-height:310px;background:#10291f;border-radius:10px}

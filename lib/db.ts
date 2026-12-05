@@ -21,6 +21,11 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS subscriptions(
     tenant TEXT PRIMARY KEY REFERENCES tenants(id), plan TEXT NOT NULL CHECK(plan IN ('Starter','Professional','Business')), trial_end INTEGER
   );
+  CREATE TABLE IF NOT EXISTS workspace_links(
+    account TEXT PRIMARY KEY REFERENCES accounts(id), identity TEXT NOT NULL REFERENCES accounts(id),
+    accepted INTEGER NOT NULL DEFAULT 0 CHECK(accepted IN (0,1)), CHECK(account<>identity)
+  );
+  CREATE INDEX IF NOT EXISTS workspace_links_identity ON workspace_links(identity);
   CREATE TABLE IF NOT EXISTS second_factors(
     account TEXT PRIMARY KEY REFERENCES accounts(id), secret TEXT NOT NULL, enabled INTEGER NOT NULL, last_step INTEGER NOT NULL
   );
@@ -53,6 +58,14 @@ db.exec(`
     tenant TEXT NOT NULL REFERENCES tenants(id), id INTEGER PRIMARY KEY, actor TEXT NOT NULL,
     action TEXT NOT NULL, entry TEXT NOT NULL, at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS notification_settings(
+    account TEXT PRIMARY KEY REFERENCES accounts(id), email INTEGER NOT NULL CHECK(email IN (0,1)),
+    since TEXT NOT NULL, quiet_start INTEGER NOT NULL, quiet_end INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS notification_delivery(
+    account TEXT NOT NULL REFERENCES accounts(id), event_key TEXT NOT NULL, attempts INTEGER NOT NULL,
+    next_attempt INTEGER NOT NULL, sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account,event_key)
+  );
   CREATE TABLE IF NOT EXISTS notifications(
     account TEXT NOT NULL REFERENCES accounts(id), event_key TEXT NOT NULL,
     message TEXT NOT NULL, created TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0,
@@ -67,6 +80,10 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS occurrences(
     tenant TEXT NOT NULL, schedule TEXT NOT NULL, date TEXT NOT NULL,
     PRIMARY KEY(tenant,schedule,date), FOREIGN KEY(tenant,schedule) REFERENCES entries(tenant,id)
+  );
+  CREATE TABLE IF NOT EXISTS ai_usage(
+    tenant TEXT NOT NULL REFERENCES tenants(id), day TEXT NOT NULL, requests INTEGER NOT NULL,
+    PRIMARY KEY(tenant,day)
   );
   CREATE TABLE IF NOT EXISTS limits(key TEXT PRIMARY KEY, hits INTEGER NOT NULL, until INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS files(

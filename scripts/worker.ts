@@ -1,3 +1,4 @@
+import { deliverNotifications } from '../lib/notification-email'
 import { db, transaction } from '../lib/db'
 import type { Actor } from '../lib/auth'
 import { generate, notifyUpcomingAndOverdue } from '../lib/operations'
@@ -16,8 +17,13 @@ function tick() {
     }
   }
 }
-tick()
-const clock = setInterval(tick, 60_000)
+let delivery: Promise<void> | undefined
+function run() {
+  tick()
+  delivery ??= deliverNotifications().catch(() => console.error('Notification delivery batch failed.')).finally(() => { delivery = undefined })
+}
+run()
+const clock = setInterval(run, 60_000)
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-  process.on(signal, () => { clearInterval(clock); db.close() })
+  process.once(signal, async () => { clearInterval(clock); await delivery; db.close() })
 }

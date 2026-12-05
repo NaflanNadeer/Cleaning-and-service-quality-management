@@ -2,29 +2,41 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, Building2, CalendarDays, CalendarRange, ChartNoAxesCombined, Check, ChevronDown, CircleCheck, ClipboardCheck, ClipboardList, Clock3, FileCheck2, GraduationCap, LayoutGrid, LogOut, MapPin, Menu, Package, Plus, QrCode, Search, Settings, Shield, Sparkles, TriangleAlert, UsersRound, Wallet, Wrench, X, MessageSquare, ListChecks, LocateFixed, Layers3 } from 'lucide-react'
+import QrScanner from './qr-scanner'
+import { insightModes } from '../lib/insight-modes'
 import { deleteVault } from '../lib/field-vault'
 import { clearCompletions, pendingCompletions, queueCompletion, removeCompletion } from '../lib/offline'
 import { contractMetrics, minorUnits as toMinor } from '../lib/contract-metrics'
 import { translate, type Locale } from '../lib/locale'
 import { checklistFields, inspectionCriteria, modules, sections, qatarDate, type Entry } from '../lib/catalog'
 
-const icons = { overview: LayoutGrid, work: ClipboardList, sites: Building2, customers: UsersRound, workforce: UsersRound, shifts: CalendarDays, contracts: FileCheck2, services: ClipboardList, checklists: ListChecks, schedules: CalendarRange, inspections: ClipboardCheck, corrections: LocateFixed, requests: MessageSquare, inventory: Package, assets: Wrench, safety: Shield, training: GraduationCap, costs: Wallet, reports: ChartNoAxesCombined, 'service-reports': FileCheck2, settings: Settings }
+const icons = { overview: LayoutGrid, work: ClipboardList, sites: Building2, customers: UsersRound, workforce: UsersRound, shifts: CalendarDays, contracts: FileCheck2, services: ClipboardList, checklists: ListChecks, schedules: CalendarRange, inspections: ClipboardCheck, corrections: LocateFixed, requests: MessageSquare, inventory: Package, assets: Wrench, safety: Shield, training: GraduationCap, costs: Wallet, reports: ChartNoAxesCombined, 'service-reports': FileCheck2, intelligence: Sparkles, settings: Settings }
 type Snapshot = {
   user: { id: string; mfa: boolean; name: string; role: string; email: string; demo: boolean }
+  workspaces: { id: string; name: string; role: string }[]
   entries: Entry[]
   accounts: { id: string; email: string; role: string; active: number; pending: number }[]
   events: { action: string; entry: string; at: string }[]
   notifications: { id: string; message: string; created: string; read: number }[]
   billing?: { checkout: boolean; invoices: { id: string; plan: string; amount: number; period: string; paid: string | null }[] }
+  notificationSettings?: { enabled: boolean; email: boolean; quietStart: number; quietEnd: number }
+  aiPolish?: boolean
   scopedSite?: string
   subscription?: { plan: string; monthlyQar: number; sites: number; employees: number; trial: boolean; trialEnd: number | null }
+}
+type Insight = {
+  asOf: string
+  summary: string
+  generated: boolean
+  matching: number
+  sites: { location: string; scheduled: number; completed: number; overdue: number; failures: number; corrections: number; urgent: number; lowStock: number }[]
 }
 type Payload = Record<string, unknown> | FormData
 const endpoint = '/api/siteops'
 const formValues = (form: HTMLFormElement) => Object.fromEntries(new FormData(form))
-const label = (key: string) => modules[key]?.label ?? ({ overview: 'Overview', reports: 'Reports', 'service-reports': 'Service reports', settings: 'Settings' }[key] || key)
-const displayDate = (date: string) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Qatar', month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(date))
-const currency = (amount: number) => new Intl.NumberFormat('en-QA', { style: 'currency', currency: 'QAR' }).format(amount)
+const label = (key: string) => modules[key]?.label ?? ({ overview: 'Overview', reports: 'Reports', 'service-reports': 'Service reports', intelligence: 'Operations intelligence', settings: 'Settings' }[key] || key)
+const formatDate = (date: string, locale: Locale) => new Intl.DateTimeFormat(locale === 'ar' ? 'ar-QA' : 'en-GB', { timeZone: 'Asia/Qatar', month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(date))
+const formatCurrency = (amount: number, locale: Locale) => new Intl.NumberFormat(locale === 'ar' ? 'ar-QA' : 'en-QA', { style: 'currency', currency: 'QAR' }).format(amount)
 class ApiError extends Error {
   constructor(message: string, public status: number) { super(message) }
 }
@@ -46,6 +58,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [insight, setInsight] = useState<Insight>()
   const [notice, setNotice] = useState('')
   const [page, setPage] = useState('overview')
   const [emailRecovery, setEmailRecovery] = useState(false)
@@ -56,6 +69,8 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   const [status, setStatus] = useState('')
   const [locale, setLocale] = useState<Locale>('en')
   const t = (text: string) => translate(locale, text)
+  const displayDate = (date: string) => formatDate(date, locale)
+  const currency = (amount: number) => formatCurrency(amount, locale)
   const localLabel = (key: string) => t(label(key))
   function changeLocale() {
     const next = locale === 'en' ? 'ar' : 'en'
@@ -192,10 +207,15 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
     setError('')
     setNotice('')
     try {
-      const result = await api(payload)
+      if (accountId && payload instanceof FormData) payload.set('expectedWorkspace', accountId)
+      const scoped = accountId && !(payload instanceof FormData) ? { ...payload, expectedWorkspace: accountId } : payload
+      const result = await api(scoped)
       if (!(payload instanceof FormData) && payload.action === 'logout') {
         if (accountId) {
-          try { await clearCompletions(accountId); await deleteVault(accountId) } catch { /* Storage may be disabled. */ }
+          try { await Promise.all((snapshot?.workspaces ?? []).map(async workspace => {
+            await clearCompletions(workspace.id)
+            await deleteVault(workspace.id)
+          })) } catch { /* Storage may be disabled. */ }
         }
         setPendingIds([])
         setSnapshot(undefined)
@@ -221,6 +241,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   }
   function navigate(key: string) {
     setPage(key)
+    setInsight(undefined)
     setSearch('')
     setStatus('')
     setSiteFilter('')
@@ -249,16 +270,16 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
     <h1>{accountLink.purpose === 'invite' ? 'Accept your invitation' : 'Reset your password'}</h1>
     <form className="form" onSubmit={event => {
       event.preventDefault()
-      void run({ action: 'redeem-link', ...accountLink, ...formValues(event.currentTarget) }, () => setAccountLink(undefined), 'Password saved. Sign in with your new password.')
-    }}><label>New password<input name="password" required type="password" minLength={12} maxLength={128} autoComplete="new-password" /></label>
-    {error && <div role="alert" className="alert">{error}</div>}
-    <button className="button primary" disabled={busy}>Save password</button></form>
+      void run({ action: 'redeem-link', ...accountLink, ...formValues(event.currentTarget) }, () => setAccountLink(undefined), accountLink.purpose === 'invite' ? 'Invitation accepted. Sign in to see your workspaces.' : 'Password saved. Sign in with your new password.')
+    }}>{accountLink.purpose === 'invite' && <p>Already registered? Leave the password blank to keep your existing sign-in. Set a password if this is your first workspace.</p>}<label>New password<input name="password" required={accountLink.purpose === 'reset'} type="password" minLength={12} maxLength={128} autoComplete="new-password" /></label>
+    {error && <div role="alert" className="alert">{t(error)}</div>}
+    <button className="button primary" disabled={busy}>{accountLink.purpose === 'invite' ? 'Accept invitation' : 'Save password'}</button></form>
   </div></main></div>
   if (!snapshot && requestReset) return <div className="auth"><aside className="auth-story"><Brand /></aside><main className="auth-main"><div className="auth-card">
     <h1>Reset your password</h1><form className="form" onSubmit={event => {
       event.preventDefault()
       void run({ action: 'request-reset', ...formValues(event.currentTarget) }, () => setRequestReset(false), 'If that email belongs to an account, a reset link will be sent.')
-    }}><label>Email address<input name="email" type="email" required maxLength={254} autoComplete="email" /></label>{error && <div className="alert" role="alert">{error}</div>}
+    }}><label>Email address<input name="email" type="email" required maxLength={254} autoComplete="email" /></label>{error && <div className="alert" role="alert">{t(error)}</div>}
     <button className="button primary" disabled={busy}>Send reset link</button><button className="text-button" type="button" onClick={() => { setError(''); setRequestReset(false) }}>Back to sign in</button></form>
   </div></main></div>
   if (!snapshot) return <div className="auth">
@@ -270,7 +291,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         <label>{t('Password')}<input required type="password" name="password" minLength={register ? 12 : undefined} maxLength={128} autoComplete={register ? 'new-password' : 'current-password'} /></label>
         {!register && needsCode && <label>{t('Authenticator code')}<input name="code" inputMode="numeric" pattern="[0-9]{6}" required autoComplete="one-time-code" /></label>}
         {notice && <div className="notice" role="status">{notice}</div>}
-        {error && <div className="alert" role="alert">{error}</div>}
+        {error && <div className="alert" role="alert">{t(error)}</div>}
         <button className="button primary" disabled={busy}>{t(register ? 'Create workspace' : 'Sign in')} <ArrowRight size={17} /></button>
       </form>
       <button className="text-button" onClick={() => { setRegister(!register); setError('') }}>{t(register ? 'Already have an account? Sign in' : 'New to SiteOps? Create a workspace')}</button>
@@ -342,6 +363,9 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   ]
   function recordActions(row: Entry): ReactNode {
     const pending = pendingIds.includes(row.id)
+    const slaResult = row.data.slaDueAt ? row.data.slaException ? 'Approved exception'
+      : row.data.slaCompletedAt ? row.data.slaCompletedAt <= row.data.slaDueAt ? 'Met' : 'Breached'
+      : row.data.slaDueAt < new Date().toISOString() ? 'Breached' : 'Pending' : ''
     const originalInspection = row.data.inspection ? entries.find(item => item.kind === 'inspections' && item.id === row.data.inspection) : undefined
     const needsReinspection = !!originalInspection?.data.template
 
@@ -369,20 +393,29 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         {row.kind === 'work' && next === 'Completed' && checklistFields(row.data.items).map((field, index) => {
           const key = 'answer-' + index
           if (['check', 'before', 'after'].includes(field.type)) return <label className="check-label" key={key}><input name={key} type="checkbox" required disabled={field.type !== 'check' && !row.data[field.type]} />{field.title}{field.type !== 'check' && !row.data[field.type] ? ' · Upload ' + field.type + ' photo first' : ''}</label>
-          return <label key={key}>{field.title}{field.type === 'choice' ? <select name={key} required defaultValue=""><option value="">Choose an option</option>{field.options.map(option => <option key={option}>{option}</option>)}</select> : <input name={key} type={field.type === 'number' ? 'number' : 'text'} step={field.type === 'number' ? 'any' : undefined} required maxLength={300} />}</label>
+          return <label key={key}>{field.title}{field.type === 'choice' ? <select name={key} required defaultValue=""><option value="">Choose an option</option>{field.options.map(option => <option key={option} value={option}>{t(option)}</option>)}</select> : <input name={key} type={field.type === 'number' ? 'number' : 'text'} step={field.type === 'number' ? 'any' : undefined} required maxLength={300} />}</label>
         })}
         {next === 'Resolved' && <label>Resolution<textarea required maxLength={1000} name="resolution" /></label>}
-        <button className="button primary" disabled={busy}><Check size={16} />{actionName}</button>
+        <button className="button primary" disabled={busy}><Check size={16} />{t(actionName)}</button>
       </form>}
       {canReview && row.kind === 'corrections' && row.status === 'Ready for review' && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'Open' })}>Reopen correction</button>}
       {manager && row.kind === 'shifts' && row.status === 'Scheduled' && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'Absent' })}>Mark absent</button>}
-      {manager && ['customers','sites','workforce','contracts','services','closures','suppliers','inspection-templates','checklists','schedules','assets','safety'].includes(row.kind) && <label className="status-editor">Change status<select value={row.status} disabled={busy} onChange={event => void run({ action: 'status', id: row.id, status: event.target.value })}>{modules[row.kind].states.map(value => <option key={value}>{value}</option>)}</select></label>}
+      {manager && ['customers','sites','workforce','contracts','services','closures','suppliers','inspection-templates','checklists','schedules','assets','safety'].includes(row.kind) && <label className="status-editor">Change status<select value={row.status} disabled={busy} onChange={event => void run({ action: 'status', id: row.id, status: event.target.value })}>{modules[row.kind].states.map(value => <option key={value} value={value}>{t(value)}</option>)}</select></label>}
       {row.kind === 'work' && row.status === 'Completed' && row.data.answers && <div className="action-form"><h3>Checklist responses</h3><dl className="record-data">{checklistFields(row.data.items).map((field, index) => {
         const value: unknown = JSON.parse(row.data.answers)[index]
         return <div key={index}><dt>{field.title}</dt><dd>{value === true ? 'Confirmed' : String(value ?? '')}</dd></div>
       })}</dl></div>}
       {manager && row.kind === 'checklists' && row.status === 'Published' && <form className="form action-form" onSubmit={event => { event.preventDefault(); const values = formValues(event.currentTarget); void run({ action: 'revise-checklist', id: row.id, items: values.items }, result => { if (typeof result.id === 'string') setSelected(result.id) }, 'Checklist version saved.') }}><label>Revise checklist items<textarea name="items" required maxLength={4000} defaultValue={row.data.items} /></label><button className="button secondary" disabled={busy}>Publish new version</button></form>}
       {manager && row.kind === 'inventory' && <form className="form action-form" onSubmit={event => { event.preventDefault(); const values = formValues(event.currentTarget); void run({ action: 'stock', id: row.id, amount: Number(values.units), reason: values.reason }) }}><label>Quantity adjustment<input required type="number" name="units" placeholder="e.g. −3 or 10" /></label><label>Reason<input required name="reason" maxLength={250} /></label><button className="button primary" disabled={busy}>Record movement</button></form>}
+      {slaResult && <div className="action-form"><h3>Contract SLA · {slaResult}</h3>
+        <p>Deadline {new Intl.DateTimeFormat(locale === 'ar' ? 'ar-QA' : 'en-GB', { timeZone: 'Asia/Qatar', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(row.data.slaDueAt))}</p>
+        {row.data.slaException && <p>{row.data.slaException}</p>}
+        {manager && !row.data.slaException && <form className="form" onSubmit={event => {
+          event.preventDefault()
+          void run({ action: 'sla-exception', id: row.id, ...formValues(event.currentTarget) })
+        }}><label>Exception reason<textarea name="reason" required maxLength={1000} /></label><button className="button secondary" disabled={busy}>Approve SLA exception</button></form>}
+      </div>}
+      {row.data.slaQualityTarget !== undefined && <div className="action-form"><h3>Contract quality SLA · {row.data.slaQualityResult}</h3><p>Target {row.data.slaQualityTarget}%</p></div>}
       {manager && row.kind === 'purchase-orders' && <div className="action-form">
         <h3>{row.data.received || '0'} of {row.data.quantity} received</h3>
         <div className="heading-actions">{row.status === 'Draft' && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'Ordered' })}>Mark ordered</button>}
@@ -434,7 +467,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
     {mobile && <button aria-label={t('Close navigation')} className="scrim" onClick={() => setMobile(false)} />}
     <aside className={'sidebar ' + (mobile ? 'expanded' : '')}>
       <Brand />
-      <div className="workspace-switch"><span className="workspace-avatar">{user.name.trim().charAt(0)}</span><div><strong>{user.name}</strong><small>{t(user.demo ? 'Demo workspace' : 'Company workspace')}</small></div></div>
+      <button type="button" className="workspace-switch" onClick={() => open('workspaces')} aria-label="Switch workspace"><span className="workspace-avatar">{user.name.trim().charAt(0)}</span><div><strong>{user.name}</strong><small>{t(user.demo ? 'Demo workspace' : 'Company workspace')}</small></div><ChevronDown size={14} /></button>
       <nav aria-label="Workspace navigation">{sections.map(section => {
         const keys = section.keys.filter(key => !allowed || allowed.includes(key))
         return keys.length > 0 && <div className="nav-group" key={t(section.title)}><span>{t(section.title)}</span>{keys.map(key => {
@@ -451,15 +484,15 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       </div></header>
       <main className="main">
         {notice && <div className="notice" role="status"><CircleCheck size={17} />{notice}<button className="icon-button" aria-label="Dismiss message" onClick={() => setNotice('')}><X size={16} /></button></div>}
-        {error && !dialog && !record && <div className="alert" role="alert">{error}</div>}
+        {error && !dialog && !record && <div className="alert" role="alert">{t(error)}</div>}
         {current === 'overview' && <><div className="page-heading"><div><div className="eyebrow"><i /> OPERATIONS OVERVIEW</div><h1>{t(manager ? 'Operations dashboard' : user.role === 'customer' ? 'Customer workspace' : 'My work')}</h1><p>{t(manager ? 'Monitor service delivery, quality, and activity across your locations.' : user.role === 'customer' ? 'View your locations and follow service requests.' : 'See your assigned work, shifts, and follow-up actions.')}</p></div><div className="heading-actions"><span className="date-pill"><CalendarDays size={16} />{displayDate(today)}</span>{manager && <button className="button primary" onClick={() => open('work')}><Plus size={18} /> New work order</button>}{user.role === 'customer' && <button className="button primary" onClick={() => { navigate('requests'); open('requests') }}><Plus size={18} /> New request</button>}</div></div>
           <div className="metrics">{stats.filter(stat => !allowed || allowed.includes(stat.page)).map(stat => <button className="metric" key={t(stat.name)} onClick={() => navigate(stat.page)}><div><span className={'metric-icon ' + stat.tone}><stat.icon size={20} /></span><ArrowUpRight className="metric-arrow" size={17} /></div><small>{t(stat.name)}</small><strong>{stat.value}</strong><p>{t(stat.hint)}</p></button>)}</div>
           {user.role !== 'customer' && <div className="dashboard-grid"><section className="panel"><div className="panel-heading"><div><h2>{t('Service delivery')}</h2><p>{t('Scheduled and completed work orders')}</p></div><select aria-label="Service delivery period" value={period} onChange={event => setPeriod(Number(event.target.value))}><option value={7}>{t('Last 7 days')}</option><option value={14}>{t('Last 14 days')}</option></select></div>{reportChart()}<div className="legend"><span><i /> Scheduled</span><span><i /> Completed</span></div></section>
           <section className="panel progress-panel"><div className="panel-heading"><div><h2>{t('Today’s progress')}</h2><p>{t('Work order completion')}</p></div><Clock3 size={20} /></div><div className="donut" style={{ '--complete': (todayWork.length ? completed / todayWork.length * 100 : 0) + '%' } as React.CSSProperties}><div><strong>{todayWork.length ? Math.round(completed / todayWork.length * 100) : 0}%</strong><span>completed</span></div></div><div className="progress-key"><div><i /><span>{t('Completed')}</span><strong>{completed}</strong></div><div><i /><span>{t('In progress')}</span><strong>{todayWork.filter(row => row.status === 'In progress').length}</strong></div><div><i /><span>{t('Open')}</span><strong>{todayWork.filter(row => row.status === 'Open').length}</strong></div></div></section></div>}
           <section className="panel table-panel"><div className="panel-heading"><div><h2>{t(user.role === 'customer' ? 'Recent service requests' : 'Recent work orders')}</h2><p>{t(user.role === 'customer' ? 'Track requests and resolutions' : 'Latest assignments across your locations')}</p></div><button className="button secondary" onClick={() => navigate(user.role === 'customer' ? 'requests' : 'work')}>View all <ArrowRight size={16} /></button></div>{table((user.role === 'customer' ? rows('requests') : work.toSorted((a, b) => b.data.date.localeCompare(a.data.date))).slice(0, 5), user.role !== 'customer')}</section>
         </>}
-        {module && <><div className="page-heading"><div><div className="eyebrow"><i /> {sections.find(section => section.keys.includes(current))?.title.toUpperCase()}</div><h1>{t(module.label)}</h1><p>{module.description}</p></div><div className="heading-actions">{current === 'schedules' && manager && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'generate' }, result => setNotice(result.count + ' work orders generated.'), '')}><CalendarRange size={17} /> Generate work orders</button>}{canCreate && <button className="button primary" onClick={() => open(current)}><Plus size={18} /> New {module.singular}</button>}</div></div>
-          <section className="panel table-panel"><div className="toolbar"><div className="search"><Search size={17} /><input aria-label={'Search ' + module.label} placeholder={'Search ' + module.label.toLowerCase() + '…'} value={search} onChange={event => setSearch(event.target.value)} /></div><select aria-label="Filter by status" value={status} onChange={event => setStatus(event.target.value)}><option value="">{t('All statuses')}</option>{module.states.map(value => <option key={value}>{value}</option>)}</select>{siteFilter && <button className="button secondary" onClick={() => setSiteFilter('')}><MapPin size={15} />{named(siteFilter)} <X size={14} /></button>}</div>{table(shown, current === 'work')}</section>
+        {module && <><div className="page-heading"><div><div className="eyebrow"><i /> {sections.find(section => section.keys.includes(current))?.title.toUpperCase()}</div><h1>{t(module.label)}</h1><p>{t(module.description)}</p></div><div className="heading-actions">{current === 'schedules' && manager && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'generate' }, result => setNotice(result.count + ' work orders generated.'), '')}><CalendarRange size={17} /> Generate work orders</button>}{current === 'work' && <button className="button secondary" onClick={() => open('scan-location')}><QrCode size={17} /> Scan location</button>}{canCreate && <button className="button primary" onClick={() => open(current)}><Plus size={18} /> New {t(module.singular)}</button>}</div></div>
+          <section className="panel table-panel"><div className="toolbar"><div className="search"><Search size={17} /><input aria-label={'Search ' + module.label} placeholder={'Search ' + module.label.toLowerCase() + '…'} value={search} onChange={event => setSearch(event.target.value)} /></div><select aria-label="Filter by status" value={status} onChange={event => setStatus(event.target.value)}><option value="">{t('All statuses')}</option>{module.states.map(value => <option key={value} value={value}>{t(value)}</option>)}</select>{siteFilter && <button className="button secondary" onClick={() => setSiteFilter('')}><MapPin size={15} />{named(siteFilter)} <X size={14} /></button>}</div>{table(shown, current === 'work')}</section>
         </>}
         {current === 'reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> MANAGEMENT</div><h1>{t('Reports')}</h1><p>Review operational activity and recorded contract costs.</p></div><div className="heading-actions"><button className="button secondary" onClick={() => window.print()}>{t('Print report')}</button><a className="button primary" href={endpoint + '?csv'}><ArrowDownToLine size={17} /> Download service CSV</a></div></div><section className="panel"><div className="panel-heading"><div><h2>{t('Service delivery')}</h2><p>{t('Scheduled and completed work orders')}</p></div><select value={period} aria-label="Reporting period" onChange={event => setPeriod(Number(event.target.value))}><option value={7}>{t('Last 7 days')}</option><option value={14}>{t('Last 14 days')}</option></select></div>{reportChart()}<div className="legend"><span><i /> Scheduled</span><span><i /> Completed</span></div></section><section className="panel table-panel"><div className="panel-heading"><div><h2>{t('Contract values and costs')}</h2><p>Monthly scheduled revenue less recorded costs. The estimate is shown for months covered by the full contract term.</p></div><label>Month <input type="month" value={reportMonth} onChange={event => { if (event.target.value) setReportMonth(event.target.value) }} /></label></div><div className="table-scroll"><table><thead><tr><th>{t('Contract')}</th><th>{t('Monthly value')}</th><th>{t('Recorded costs')}</th><th>Estimated contribution</th><th>Completed on time</th><th>{t('Renewal')}</th></tr></thead><tbody>{rows('contracts').map(contract => {
           const metrics = contractMetrics(contract, entries, reportMonth, today)
@@ -467,6 +500,20 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           return <tr key={contract.id}><td>{contract.title}</td><td>{currency(toMinor(contract.data.amount) / 100)}</td><td>{currency(metrics.costs / 100)}</td><td>{metrics.contribution === null ? '—' : currency(metrics.contribution / 100)}</td><td>{percentage}</td><td>{displayDate(contract.data.end)}</td></tr>
         })}</tbody></table></div>{!rows('contracts').length && <div className="empty">Add a contract to see financial records.</div>}</section></>}
         {current === 'service-reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> SERVICE PERFORMANCE</div><h1>{t('Service reports')}</h1><p>{t('Published service summaries for customer locations.')}</p></div>{manager && <button className="button primary" onClick={() => open('publish-report')}><Plus size={18} /> Publish report</button>}</div><section className="panel table-panel">{rows('service-reports').length ? <div className="table-scroll"><table><thead><tr><th>{t('Location')}</th><th>{t('Period')}</th><th>{t('Work completed')}</th><th>Inspections</th><th>{t('Quality score')}</th></tr></thead><tbody>{rows('service-reports').map(report => <tr key={report.id}><td>{report.data.location}</td><td>{displayDate(report.data.start)} – {displayDate(report.data.end)}</td><td>{report.data.completed} / {report.data.scheduled}</td><td>{report.data.inspections}</td><td>{report.data.average}</td></tr>)}</tbody></table></div> : <div className="empty"><FileCheck2 size={26} /><strong>{t('No published reports')}</strong></div>}</section></>}
+        {current === 'intelligence' && <><div className="page-heading"><div><div className="eyebrow"><i /> MANAGEMENT</div><h1>Operations intelligence</h1><p>Analyze actual workload, service quality and stock levels across your locations.</p></div></div>
+          {subscription?.plan === 'Business' ? <section className="panel operator-form"><h2>Run an analysis</h2><form className="form" onSubmit={event => {
+            event.preventDefault()
+            const form = formValues(event.currentTarget)
+            setInsight(undefined)
+            void run({ action: 'insight', mode: form.mode, polish: form.polish === 'on' }, result => setInsight(result.insight as Insight), '')
+          }}><label>Analysis<select name="mode">{Object.entries(insightModes).map(([key, title]) => <option key={key} value={key}>{title}</option>)}</select></label>
+          {snapshot.aiPolish && <label className="check-label"><input name="polish" type="checkbox" /> Draft a summary using aggregate counts only</label>}
+          <button className="button primary" disabled={busy}><Sparkles size={16} />Run analysis</button></form></section>
+          : <section className="panel operator-form"><h2>Business plan feature</h2><p>Operations intelligence is available on the Business plan.</p></section>}
+          {insight && <section className="panel"><div className="panel-heading"><div><h2>{insight.generated ? 'Draft summary' : 'Summary'}</h2><p>{insight.asOf} · {insight.matching} matching locations</p></div></div>
+          <div className="operator-form"><p>{insight.summary}</p></div>
+          {!!insight.sites.length && <div className="table-scroll"><table><thead><tr><th>Location</th><th>Scheduled</th><th>Completed</th><th>Overdue</th><th>Failed inspections</th><th>Overdue corrections</th><th>Urgent requests</th><th>Low-stock items</th></tr></thead>
+          <tbody>{insight.sites.map((site, index) => <tr key={index}><td>{site.location}</td><td>{site.scheduled}</td><td>{site.completed}</td><td>{site.overdue}</td><td>{site.failures}</td><td>{site.corrections}</td><td>{site.urgent}</td><td>{site.lowStock}</td></tr>)}</tbody></table></div>}</section>}</>}
         {current === 'settings' && <><div className="page-heading"><div><div className="eyebrow"><i /> MANAGEMENT</div><h1>{t('Workspace settings')}</h1><p>Review workspace information and manage access.</p></div>{user.role === 'owner' && <button className="button primary" onClick={() => open('provision')}><Plus size={18} /> Add account</button>}</div><section className="panel"><div className="panel-heading"><div><h2>{user.name}</h2><p>Operational defaults</p></div></div><div className="settings-grid"><span><small>Time zone</small>Asia/Qatar</span><span><small>Currency</small>QAR</span><span><small>Language</small>English</span><span><small>Account role</small>{user.role}</span>{subscription && <><span><small>Plan</small>{subscription.plan}{subscription.trial && subscription.trialEnd ? ' trial through ' + displayDate(new Date(subscription.trialEnd).toISOString()) : ''}</span><span><small>Plan limits</small>{subscription.sites} sites · {subscription.employees} employees</span></>}</div></section>{user.role === 'owner' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Workspace accounts</h2><p>Provision and revoke access to this workspace.</p></div></div>{accounts.length ? <div className="table-scroll"><table><thead><tr><th>Email</th><th>Role</th><th>{t('Status')}</th><th /></tr></thead><tbody>{accounts.map(account => <tr key={account.id}><td>{account.email}</td><td>{account.role}</td><td><Badge locale={locale} value={account.active ? account.pending ? 'Invited' : 'Active' : 'Revoked'} /></td><td>{!!account.active && !!account.pending && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'reissue-invite', id: account.id }, showInvitation, '')}>New link</button>}{!!account.active && <button className="button secondary" disabled={busy} onClick={() => { if (window.confirm('Revoke access for ' + account.email + '?')) void run({ action: 'revoke', id: account.id }) }}>Revoke</button>}</td></tr>)}</tbody></table></div> : <div className="empty"><UsersRound size={26} /><strong>No additional accounts</strong></div>}</section>}</>}
         {current === 'settings' && billing && billing.invoices.length > 0 && <section className="panel table-panel">
           <div className="panel-heading"><div><h2>Invoices</h2><p>Payments are confirmed after the payment provider reports settlement.</p></div></div>
@@ -480,10 +527,31 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       </main>
     </div>
     {(dialog || record) && <div className="modal-shade" onClick={() => { if (!busy) { setDialog(undefined); setSelected(undefined); setError('') } }}><section role="dialog" aria-modal="true" aria-label={dialog ? 'Workspace action' : record?.title} className="modal" onClick={event => event.stopPropagation()}>
-      <div className="modal-heading"><div><span className="eyebrow">{dialog ? 'WORKSPACE' : label(record!.kind).toUpperCase()}</span><h2>{dialog === 'invitation' ? 'Invitation link' : dialog === 'profile' ? user.name : dialog === 'activity' ? 'Recent activity' : dialog === 'notifications' ? 'Notifications' : dialog === 'provision' ? 'Add an account' : dialog === 'publish-report' ? 'Publish service report' : dialog && modules[dialog] ? 'New ' + modules[dialog].singular : record?.title}</h2></div><button className="icon-button" aria-label="Close dialog" onClick={() => { setDialog(undefined); setSelected(undefined); setError('') }}><X size={22} /></button></div>
-      {error && <div className="alert" role="alert">{error}</div>}
+      <div className="modal-heading"><div><span className="eyebrow">{dialog ? 'WORKSPACE' : label(record!.kind).toUpperCase()}</span><h2>{dialog === 'notification-settings' ? 'Notification settings' : dialog === 'scan-location' ? 'Scan a location QR' : dialog === 'workspaces' ? 'Your workspaces' : dialog === 'invitation' ? 'Invitation link' : dialog === 'profile' ? user.name : dialog === 'activity' ? 'Recent activity' : dialog === 'notifications' ? 'Notifications' : dialog === 'provision' ? 'Add an account' : dialog === 'publish-report' ? 'Publish service report' : dialog && modules[dialog] ? 'New ' + modules[dialog].singular : record?.title}</h2></div><button className="icon-button" aria-label="Close dialog" onClick={() => { setDialog(undefined); setSelected(undefined); setError('') }}><X size={22} /></button></div>
+      {error && <div className="alert" role="alert">{t(error)}</div>}
+      {dialog === 'scan-location' && <QrScanner />}
+      {dialog === 'workspaces' && <div className="form">
+        {snapshot.workspaces.map(workspace => <button key={workspace.id} type="button" className="button secondary" disabled={busy || workspace.id === user.id} onClick={() =>
+          void run({ action: 'switch-workspace', id: workspace.id }, () => { setDialog(undefined); navigate('overview') }, '')
+        }>{workspace.name} · {workspace.role}{workspace.id === user.id ? ' · Current workspace' : ''}</button>)}
+        {!user.demo && <form className="form" onSubmit={event => {
+          event.preventDefault()
+          void run({ action: 'create-workspace', ...formValues(event.currentTarget) }, () => { setDialog(undefined); navigate('overview') }, 'Workspace created.')
+        }}><label>New company name<input name="name" required minLength={2} maxLength={100} /></label>
+        <button className="button primary" disabled={busy}>Create workspace</button></form>}
+      </div>}
+      {dialog === 'notification-settings' && snapshot.notificationSettings && <form className="form" onSubmit={event => {
+        event.preventDefault()
+        const form = formValues(event.currentTarget)
+        void run({ action: 'notification-settings', enabled: form.email === 'on', quietStart: Number(form.quietStart), quietEnd: Number(form.quietEnd) }, () => setDialog('profile'), 'Notification settings saved.')
+      }}><label className="check-label"><input type="checkbox" name="email" defaultChecked={snapshot.notificationSettings.email} /> Email new notifications</label>
+        <p>Quiet hours use Qatar local time. Use the same hour for both values to disable quiet hours.</p>
+        <label>Quiet hours start<input type="number" name="quietStart" min={0} max={23} required defaultValue={snapshot.notificationSettings.quietStart} /></label>
+        <label>Quiet hours end<input type="number" name="quietEnd" min={0} max={23} required defaultValue={snapshot.notificationSettings.quietEnd} /></label>
+        <button className="button primary" disabled={busy}>Save notification settings</button>
+      </form>}
       {dialog === 'invitation' && <div className="form"><p>Share this one-time link with the intended recipient. It expires in 24 hours.</p><label>Invitation link<input readOnly value={invitation} onFocus={event => event.currentTarget.select()} /></label></div>}
-      {dialog === 'profile' && <div className="form">{user.role === 'employee' && <a href="/field" className="button secondary">Offline assignments</a>}<p>{user.demo ? 'Synthetic demo workspace' : user.email} · {user.role}</p>{!user.demo && <form className="form" onSubmit={event => {
+      {dialog === 'profile' && <div className="form">{snapshot.notificationSettings?.enabled && <button className="button secondary" onClick={() => open('notification-settings')}>Notification settings</button>}{user.role === 'employee' && <a href="/field" className="button secondary">Offline assignments</a>}<p>{user.demo ? 'Synthetic demo workspace' : user.email} · {user.role}</p>{!user.demo && <form className="form" onSubmit={event => {
         event.preventDefault()
         const action = user.mfa ? 'mfa-disable' : totpSecret ? 'mfa-confirm' : 'mfa-start'
         void run({ action, ...formValues(event.currentTarget) }, result => setTotpSecret(typeof result.secret === 'string' ? result.secret : ''), action === 'mfa-start' ? '' : 'Authenticator settings saved.')
@@ -496,8 +564,8 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       {dialog === 'activity' && <div className="activity-list">{events.length ? events.map((event, index) => <div key={index}><Activity size={17} /><div><strong>{event.action.replaceAll(':', ' · ')}</strong><span>{named(event.entry) !== '—' ? named(event.entry) + ' · ' : ''}{displayDate(event.at)}</span></div></div>) : <p>No recent activity.</p>}</div>}
       {dialog === 'publish-report' && <form className="form" onSubmit={event => { event.preventDefault(); void run({ action: 'publish-report', ...formValues(event.currentTarget) }, () => setDialog(undefined), 'Service report published.') }}><label>{t('Location')}<select name="site" required defaultValue=""><option value="" disabled>Select a location</option>{sites.map(site => <option key={site.id} value={site.id}>{site.title}</option>)}</select></label><label>Start date<input name="start" type="date" required defaultValue={today} /></label><label>End date<input name="end" type="date" required defaultValue={today} /></label><button className="button primary" disabled={busy}>Publish to customer</button></form>}
       {dialog === 'provision' && <form className="form" onSubmit={event => { event.preventDefault(); void run({ action: 'invite', ...formValues(event.currentTarget) }, showInvitation, '') }}><label>Account role<select name="role" value={selectionRole} onChange={event => setSelectionRole(event.target.value)}><option value="employee">Employee</option><option value="customer">Customer</option><option value="manager">Manager</option><option value="supervisor">Site supervisor</option></select></label>{selectionRole !== 'manager' && <label>Access scope<select name="scope" required defaultValue=""><option value="" disabled>Select a record</option>{rows(selectionRole === 'employee' ? 'workforce' : selectionRole === 'supervisor' ? 'sites' : 'customers').map(row => <option key={row.id} value={row.id}>{row.title}</option>)}</select></label>}<label>Email<input name="email" type="email" required /></label><button className="button primary" disabled={busy}>Create invitation</button></form>}
-      {dialog && modules[dialog] && <form className="form" onSubmit={createForm}>{modules[dialog].fields.filter(field => !(dialog === 'inspections' && ((inspectionTemplate && ['score','critical'].includes(field.key)) || (reinspection && field.key === 'work')))).map(field => <label key={field.key}>{field.label}{field.optional && <small>Optional</small>}{dialog === 'checklists' && field.key === 'items' && <small>One item per line. For typed fields use text | label, number | label, choice | label | option A | option B, or before | label and after | label for required photos.</small>}{field.source || field.options ? <select name={field.key} required={!field.optional || (dialog === 'inspections' && !inspectionTemplate && field.key === 'critical')} defaultValue={dialog === 'inspections' && field.key === 'template' ? undefined : ''} value={dialog === 'inspections' && field.key === 'template' ? inspectionTemplate : undefined} onChange={dialog === 'inspections' && field.key === 'template' ? event => setInspectionTemplate(event.target.value) : undefined} disabled={dialog === 'inspections' && field.key === 'template' && !!reinspection}><option value="">{field.optional ? 'None' : 'Select ' + field.label.toLowerCase()}</option>{field.options?.map(option => <option key={option}>{option}</option>)}{field.source && rows(field.source).map(row => <option key={row.id} value={row.id}>{row.title}</option>)}</select> : field.type === 'textarea' ? <textarea name={field.key} required={!field.optional} maxLength={4000} /> : <input name={field.key} type={field.type === 'money' ? 'text' : field.type ?? 'text'} inputMode={field.type === 'money' ? 'decimal' : undefined} required={!field.optional} min={field.type === 'number' ? 0 : undefined} maxLength={250} defaultValue={field.type === 'date' ? today : undefined} />}</label>)}{dialog === 'inspections' && inspectionTemplate && inspectionCriteria(entries.find(item => item.id === inspectionTemplate)?.data.criteria ?? '').map((criterion, index) => <label key={inspectionTemplate + index}>{criterion.title} · {criterion.weight}{criterion.level === 'critical' ? ' · Critical' : ''}<select name="criterion" required defaultValue=""><option value="">Select result</option><option value="pass">Pass</option><option value="fail">Fail</option></select></label>)}<div className="form-footer"><button type="button" className="button secondary" onClick={() => setDialog(undefined)}>Cancel</button><button className="button primary" disabled={busy}><Plus size={17} /> Create {modules[dialog].singular}</button></div></form>}
-      {!dialog && record && <><Badge locale={locale} value={record.status} /><dl className="record-data">{modules[record.kind].fields.filter(field => field.key !== 'title' && record.data[field.key]).map(field => <div key={field.key}><dt>{field.label}</dt><dd>{field.source ? named(record.data[field.key]) : field.type === 'money' ? currency(toMinor(record.data[field.key]) / 100) : record.data[field.key]}</dd></div>)}{(record.data.version || record.data.checklistVersion) && <div><dt>Checklist version</dt><dd>{record.data.version || record.data.checklistVersion}</dd></div>}{record.data.resolution && <div><dt>Resolution</dt><dd>{record.data.resolution}</dd></div>}</dl>{recordActions(record)}</>}
+      {dialog && modules[dialog] && <form className="form" onSubmit={createForm}>{modules[dialog].fields.filter(field => !(dialog === 'inspections' && ((inspectionTemplate && ['score','critical'].includes(field.key)) || (reinspection && field.key === 'work')))).map(field => <label key={field.key}>{t(field.label)}{field.optional && <small>{t('Optional')}</small>}{dialog === 'checklists' && field.key === 'items' && <small>One item per line. For typed fields use text | label, number | label, choice | label | option A | option B, or before | label and after | label for required photos.</small>}{field.source || field.options ? <select name={field.key} required={!field.optional || (dialog === 'inspections' && !inspectionTemplate && field.key === 'critical')} defaultValue={dialog === 'inspections' && field.key === 'template' ? undefined : ''} value={dialog === 'inspections' && field.key === 'template' ? inspectionTemplate : undefined} onChange={dialog === 'inspections' && field.key === 'template' ? event => setInspectionTemplate(event.target.value) : undefined} disabled={dialog === 'inspections' && field.key === 'template' && !!reinspection}><option value="">{field.optional ? 'None' : 'Select ' + field.label.toLowerCase()}</option>{field.options?.map(option => <option key={option} value={option}>{t(option)}</option>)}{field.source && rows(field.source).map(row => <option key={row.id} value={row.id}>{row.title}</option>)}</select> : field.type === 'textarea' ? <textarea name={field.key} required={!field.optional} maxLength={4000} /> : <input name={field.key} type={field.type === 'money' ? 'text' : field.type ?? 'text'} inputMode={field.type === 'money' ? 'decimal' : undefined} required={!field.optional} min={field.type === 'number' ? 0 : undefined} maxLength={250} defaultValue={field.type === 'date' ? today : undefined} />}</label>)}{dialog === 'inspections' && inspectionTemplate && inspectionCriteria(entries.find(item => item.id === inspectionTemplate)?.data.criteria ?? '').map((criterion, index) => <label key={inspectionTemplate + index}>{criterion.title} · {criterion.weight}{criterion.level === 'critical' ? ' · Critical' : ''}<select name="criterion" required defaultValue=""><option value="">Select result</option><option value="pass">Pass</option><option value="fail">Fail</option></select></label>)}<div className="form-footer"><button type="button" className="button secondary" onClick={() => setDialog(undefined)}>Cancel</button><button className="button primary" disabled={busy}><Plus size={17} /> Create {t(modules[dialog].singular)}</button></div></form>}
+      {!dialog && record && <><Badge locale={locale} value={record.status} /><dl className="record-data">{modules[record.kind].fields.filter(field => field.key !== 'title' && record.data[field.key]).map(field => <div key={field.key}><dt>{t(field.label)}</dt><dd>{field.source ? named(record.data[field.key]) : field.type === 'money' ? currency(toMinor(record.data[field.key]) / 100) : record.data[field.key]}</dd></div>)}{(record.data.version || record.data.checklistVersion) && <div><dt>Checklist version</dt><dd>{record.data.version || record.data.checklistVersion}</dd></div>}{record.data.resolution && <div><dt>Resolution</dt><dd>{record.data.resolution}</dd></div>}</dl>{recordActions(record)}</>}
     </section></div>}
   </div>
 }
