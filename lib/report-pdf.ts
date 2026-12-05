@@ -10,8 +10,9 @@ export async function serviceReportPdf(report: Entry, company: string, language:
   const labels = arabic
     ? { title: 'تقرير أداء الخدمة', location: 'موقع الخدمة', from: 'بداية الفترة', to: 'نهاية الفترة', scheduled: 'الأعمال المجدولة', completed: 'الأعمال المكتملة', inspections: 'عمليات التفتيش', average: 'متوسط الجودة', footer: 'تقرير منشور من سايت أوبس' }
     : { title: 'Service performance report', location: 'Service location', from: 'Period starts', to: 'Period ends', scheduled: 'Work scheduled', completed: 'Work completed', inspections: 'Inspections', average: 'Average quality', footer: 'Published through SiteOps by Saqrih' }
-  const number = new Intl.NumberFormat(arabic ? 'ar-QA' : 'en-QA')
-  const date = new Intl.DateTimeFormat(arabic ? 'ar-QA' : 'en-GB', { timeZone: 'Asia/Qatar', dateStyle: 'medium' })
+  const number = new Intl.NumberFormat('en-QA')
+  const date = arabic ? new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' })
+    : new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Qatar', dateStyle: 'medium' })
   const document = new PDFDocument({ size: 'A4', margin: 42, info: { Title: labels.title, Author: company } })
   const chunks: Buffer[] = []
   const output = new Promise<Buffer>((resolve, reject) => {
@@ -21,12 +22,32 @@ export async function serviceReportPdf(report: Entry, company: string, language:
   })
   const { width } = document.page
   const align = arabic ? 'right' : 'left'
+  function text(value: string, x: number, y: number, lineWidth: number) {
+    if (!arabic || !/\p{Script=Arabic}/u.test(value)) {
+      document.text(value, x, y, { width: lineWidth, align, lineBreak: false, ellipsis: true })
+      return
+    }
+    // Shape each Arabic word with the embedded font, then lay words out in reading order.
+    const space = document.widthOfString(' ')
+    let right = x + lineWidth
+    for (const word of value.trim().split(/\s+/)) {
+      const wordWidth = document.widthOfString(word)
+      if (right - wordWidth < x) break
+      document.text(word, right - wordWidth, y, { lineBreak: false })
+      right -= wordWidth + space
+    }
+  }
   document.rect(0, 0, width, 130).fill('#123526')
-  document.font(latinArabicFont).fontSize(12).fillColor('#d3f567').text('SITEOPS', 42, 29, { width: width - 84, align, lineBreak: false })
-  document.fontSize(26).fillColor('#ffffff').text(labels.title, 42, 54, { width: width - 84, align, lineBreak: false })
-  document.fontSize(10).text(company, 42, 99, { width: width - 84, align, lineBreak: false, ellipsis: true })
-  document.fontSize(10).fillColor('#4b6559').text(labels.location, 42, 157, { width: width - 84, align })
-  document.fontSize(17).fillColor('#123526').text(report.data.location, 42, 180, { width: width - 84, height: 58, align, ellipsis: true })
+  document.font(latinArabicFont).fontSize(12).fillColor('#d3f567')
+  text('SITEOPS', 42, 29, width - 84)
+  document.fontSize(26).fillColor('#ffffff')
+  text(labels.title, 42, 54, width - 84)
+  document.fontSize(10)
+  text(company, 42, 99, width - 84)
+  document.fillColor('#4b6559')
+  text(labels.location, 42, 157, width - 84)
+  document.fontSize(17).fillColor('#123526')
+  text(report.data.location, 42, 180, width - 84)
   const metrics = [
     [labels.from, date.format(new Date(report.data.start))],
     [labels.to, date.format(new Date(report.data.end))],
@@ -41,10 +62,13 @@ export async function serviceReportPdf(report: Entry, company: string, language:
     const x = 42 + column * (boxWidth + 14)
     const y = 253 + Math.floor(index / 2) * 72
     document.roundedRect(x, y, boxWidth, 56, 7).fill('#edf4f0')
-    document.fillColor('#4b6559').fontSize(10).text(label, x + 12, y + 8, { width: boxWidth - 24, align, lineBreak: false })
-    document.fillColor('#123526').fontSize(14).text(value, x + 12, y + 28, { width: boxWidth - 24, align, lineBreak: false })
+    document.fillColor('#4b6559').fontSize(10)
+    text(label, x + 12, y + 8, boxWidth - 24)
+    document.fillColor('#123526').fontSize(14)
+    text(value, x + 12, y + 28, boxWidth - 24)
   }
-  document.fillColor('#4b6559').fontSize(9).text(labels.footer, 42, 493, { width: width - 84, align })
+  document.fillColor('#4b6559').fontSize(9)
+  text(labels.footer, 42, 493, width - 84)
   document.end()
   return output
 }
