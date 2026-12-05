@@ -6,7 +6,7 @@
 | --- | --- |
 | Workspace access | Company registration, password sign-in, optional authenticator MFA, one-time invitation and operator-assisted and optional SMTP self-service recovery links, revocable sessions, one sign-in with per-company membership and workspace switching, owner-provisioned manager, multi-site supervisor, team leader, finance officer, inventory manager, quality assurance officer, auditor, employee and customer access and server-enforced tenant and assignment scopes |
 | Company records | Customers, hierarchical locations, workforce, service catalogue, effective-dated contract amendments, manual and opt-in automatic renewal drafts, shifts and attendance |
-| Service operations | Ad hoc work orders, daily and weekly recurrence with closure dates and operating weekdays, deduplication, typed and conditional checklist fields with immutable revisions, authenticated QR links with integrated camera scanning and private before/after photos, and encrypted per-device employee task downloads with overnight offline access and queued submissions with private photo evidence |
+| Service operations | Ad hoc work orders, daily and weekly recurrence with closure dates and operating weekdays, deduplication, typed and conditional checklist fields with immutable revisions, authenticated QR links with integrated camera scanning and private before/after photos, and encrypted per-device employee task downloads with overnight offline access and queued submissions with private photo evidence and per-submission review of cross-device sync conflicts |
 | Quality and customers | Weighted inspection templates with critical failure override, independent reinspection, corrective actions, customer requests, elapsed or Qatar working-hours response and correction deadlines, approved SLA exceptions and owner escalation, contract quality targets, published location report snapshots and tenant-branded PDF downloads |
 | Resources | Inventory adjustments, atomic stock transfers, multi-line supplier purchase orders, partial stock receipts, unbilled stock returns, and receipt-matched supplier invoices with external payment reconciliation, equipment maintenance history, versioned safety documents with independent approval and private PDFs, incident tracking, bulk training assignment, assessments and recurring certification assignments |
 | Reporting | Dashboard, service CSV, browser-printable report, monthly contract contribution estimates and site-level on-time completion |
@@ -22,7 +22,7 @@ The current implementation uses Next.js and TypeScript with SQLite for local or 
 
 - External identity providers and custom permission sets.
 - Complete Arabic form and message translations, RTL coverage across all printed views, advanced working-hour calendars and additional workforce languages.
-- Multi-device offline conflict resolution and larger evidence support.
+- Supervisor reconciliation of conflicting evidence across devices and larger evidence support.
 - Custom SLA escalation chains and automatic activation of contract renewals. Renewal drafts link to prior terms and require management approval.
 - Supplier credit notes for billed stock returns and accounting-system synchronization.
 - Advanced analytics and full profitability accounting, WhatsApp and web-push automation.

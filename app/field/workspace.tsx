@@ -8,9 +8,12 @@ import { createVault, deleteVault, hasVault, saveVault, unlockVault, type FieldV
 import { fieldForm, type FieldDownload, type FieldDraft, type FieldTask } from '../../lib/field-work'
 
 const endpoint = '/api/siteops'
+class FieldRequestError extends Error {
+  constructor(message: string, readonly status: number) { super(message) }
+}
 async function apiResponse(response: Response) {
   const body = await response.json()
-  if (!response.ok) throw new Error(body.error || 'The request did not succeed.')
+  if (!response.ok) throw new FieldRequestError(body.error || 'The request did not succeed.', response.status)
   return body
 }
 async function download(): Promise<FieldDownload> {
@@ -70,7 +73,7 @@ export default function FieldWorkspace() {
       if (Date.now() > unlocked.data.expires) throw new Error('Refresh your assignments before recording more work.')
       if (unlocked.data.drafts.length >= 8) throw new Error('Sync existing submissions before saving more.')
       const draft: FieldDraft = {
-        operation: crypto.randomUUID(), id: order.id, version: order.version, photos: {},
+        title: order.title, operation: crypto.randomUUID(), id: order.id, version: order.version, photos: {},
         answers: checklistAnswers(checklistFields(order.items), form),
       }
       let combined = 0
@@ -97,19 +100,35 @@ export default function FieldWorkspace() {
       const fresh = await download()
       if (fresh.account !== unlocked.data.account) throw new Error('Sign in with the employee account that downloaded these assignments.')
       let sent = 0
-      for (const draft of current.data.drafts) {
-        await apiResponse(await fetch(endpoint, { method: 'POST', body: fieldForm(current.data.account, draft) }))
-        current = await saveVault({ ...current, data: { ...current.data, drafts: current.data.drafts.filter(item => item.operation !== draft.operation), tasks: current.data.tasks.filter(item => item.id !== draft.id) } })
+      for (const draft of unlocked.data.drafts) {
+        if (draft.conflict) continue
+        let conflict: string | undefined
+        try {
+          await apiResponse(await fetch(endpoint, { method: 'POST', body: fieldForm(current.data.account, draft) }))
+        } catch (failure) {
+          if (!(failure instanceof FieldRequestError) || ![404, 409].includes(failure.status)) throw failure
+          conflict = failure.message
+        }
+        const drafts = current.data.drafts.filter(item => item.operation !== draft.operation)
+        if (conflict) drafts.push({ ...draft, title: draft.title ?? current.data.tasks.find(item => item.id === draft.id)?.title, conflict })
+        else sent++
+        current = await saveVault({ ...current, data: { ...current.data, drafts, tasks: conflict ? current.data.tasks : current.data.tasks.filter(item => item.id !== draft.id) } })
         setVault(current)
-        sent++
       }
       const refreshed = await download()
       if (refreshed.account !== current.data.account) throw new Error('Your employee session changed.')
-      setVault(await saveVault({ ...current, data: { ...refreshed, drafts: [] } }))
+      setVault(await saveVault({ ...current, data: { ...refreshed, drafts: current.data.drafts } }))
       setTask(undefined)
       setNotice(sent ? sent + ' completion(s) synced.' : 'Assignments refreshed.')
     })
   }
+  function discardDraft(unlocked: FieldVault, draft: FieldDraft) {
+    if (!window.confirm('Discard this unsynced completion?')) return
+    void run(async () => {
+      setVault(await saveVault({ ...unlocked, data: { ...unlocked.data, drafts: unlocked.data.drafts.filter(item => item.operation !== draft.operation) } }))
+    })
+  }
+  const pending = vault?.data.drafts.filter(draft => !draft.conflict).length ?? 0
   return <main className="main field-main">
     <div className="page-heading"><div><div className="eyebrow"><i /> SITEOPS FIELD WORK</div><h1>Offline assignments</h1><p>{online ? 'Connected' : 'Offline'} · On-device storage</p></div><a href="/" className="button secondary"><ArrowLeft size={16} /> Workspace</a></div>
     {notice && <div className="notice" role="status">{notice}</div>}
@@ -121,17 +140,24 @@ export default function FieldWorkspace() {
       <button className="button primary" disabled={busy || (!saved && !online)}>{saved ? <LockKeyhole size={16} /> : <Download size={16} />}{saved ? 'Unlock' : 'Download and encrypt'}</button></form>}
     </section>}
     {vault && <section className="panel operator-form">
-      <div className="panel-heading"><div><h2>Field assignments</h2><p>{vault.data.drafts.length} pending submission(s)</p></div><div className="heading-actions"><button className="button secondary" disabled={busy} onClick={() => { setVault(undefined); setTask(undefined) }}><LockKeyhole size={16} />Lock</button><button className="button primary" disabled={!online || busy} onClick={() => sync(vault)}>{vault.data.drafts.length ? <CloudUpload size={16} /> : <RefreshCw size={16} />}{vault.data.drafts.length ? 'Sync submissions' : 'Refresh assignments'}</button></div></div>
+      <div className="panel-heading"><div><h2>Field assignments</h2><p>{pending} pending submission(s)</p></div><div className="heading-actions"><button className="button secondary" disabled={busy} onClick={() => { setVault(undefined); setTask(undefined) }}><LockKeyhole size={16} />Lock</button><button className="button primary" disabled={!online || busy} onClick={() => sync(vault)}>{pending ? <CloudUpload size={16} /> : <RefreshCw size={16} />}{pending ? 'Sync submissions' : 'Refresh assignments'}</button></div></div>
       {Date.now() > vault.data.expires ? <p>Assignment access expired. Connect and refresh to open the current list. Pending submissions can still sync.</p>
       : !vault.data.tasks.length ? <p>No assignments in this download.</p>
       : <div className="field-tasks">{vault.data.tasks.map(order => {
-        const draft = vault.data.drafts.find(item => item.id === order.id)
+        const draft = vault.data.drafts.find(item => item.id === order.id && !item.conflict)
         return <div className="field-task" key={order.id}><div><strong>{order.title}</strong><p>{order.site} · {order.date}</p></div>
-          {draft ? <div className="heading-actions"><span className="badge amber">Pending sync</span><button className="button secondary" disabled={busy} onClick={() => {
-            if (!window.confirm('Discard this unsynced completion?')) return
-            void run(async () => { setVault(await saveVault({ ...vault, data: { ...vault.data, drafts: vault.data.drafts.filter(item => item.operation !== draft.operation) } })) })
-          }}>Discard</button></div> : <button className="button secondary" disabled={busy} onClick={() => { setError(''); setTask(order) }}>Open checklist</button>}</div>
+          {draft ? <div className="heading-actions"><span className="badge amber">Pending sync</span><button className="button secondary" disabled={busy} onClick={() => discardDraft(vault, draft)}>Discard</button></div> : <button className="button secondary" disabled={busy} onClick={() => { setError(''); setTask(order) }}>Open checklist</button>}</div>
       })}</div>}
+    </section>}
+    {vault?.data.drafts.some(draft => draft.conflict) && <section className="panel operator-form">
+      <h2>Submissions needing review</h2>
+      <p>These submissions are still encrypted on this browser. If the assignment is listed above, open its current checklist to record a new completion.</p>
+      <div className="field-tasks">{vault.data.drafts.filter(draft => draft.conflict).map(draft =>
+        <div className="field-task" key={draft.operation}>
+          <div><strong>{draft.title ?? 'Work order'}</strong><p>{draft.conflict}</p></div>
+          <button className="button secondary" disabled={busy} onClick={() => discardDraft(vault, draft)}>Discard conflicting submission</button>
+        </div>
+      )}</div>
     </section>}
     {task && vault && <section className="panel operator-form"><h2>{task.title}</h2><form key={task.id} className="form" onSubmit={event => saveDraft(event, task, vault)}>
       <ChecklistInputs fields={checklistFields(task.items)} />

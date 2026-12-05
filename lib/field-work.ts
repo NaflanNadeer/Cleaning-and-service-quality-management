@@ -11,6 +11,8 @@ export type FieldTask = {
 }
 export type FieldDownload = { account: string; expires: number; tasks: FieldTask[] }
 export type FieldDraft = {
+  title?: string
+  conflict?: string
   operation: string
   id: string
   version: string
