@@ -5,13 +5,15 @@ export function notify(tenant: string, recipient: Recipient, key: string, messag
   const created = new Date().toISOString()
   if (recipient.role === 'management') {
     db.prepare(`
-      INSERT OR IGNORE INTO notifications(account,event_key,message,created)
+      INSERT INTO notifications(account,event_key,message,created)
       SELECT id,?,?,? FROM accounts WHERE tenant=? AND active=1 AND role IN ('owner','manager') AND scope=''
+      ON CONFLICT DO NOTHING
     `).run(key, message, created, tenant)
   } else {
     db.prepare(`
-      INSERT OR IGNORE INTO notifications(account,event_key,message,created)
+      INSERT INTO notifications(account,event_key,message,created)
       SELECT id,?,?,? FROM accounts WHERE tenant=? AND active=1 AND role=? AND scope=?
+      ON CONFLICT DO NOTHING
     `).run(key, message, created, tenant, recipient.role, recipient.scope)
   }
 }

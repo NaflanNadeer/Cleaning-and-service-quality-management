@@ -14,9 +14,13 @@ if (backend) {
 
 const config: NextConfig = {
   poweredByHeader: false,
+  serverExternalPackages: ['pg', 'synckit'],
+  outputFileTracingIncludes: {
+    '/api/**/*': ['./lib/postgres-worker.cjs', './node_modules/pg/**/*', './node_modules/synckit/**/*'],
+  },
   async rewrites() {
     return {
-      beforeFiles: backendOrigin ? ['/api/siteops', '/api/platform', '/api/payment-webhook'].map(source => ({
+      beforeFiles: backendOrigin && !process.env.DATABASE_URL && !process.env.POSTGRES_URL && !process.env.STORAGE_DATABASE_URL ? ['/api/siteops', '/api/platform', '/api/payment-webhook'].map(source => ({
         source,
         destination: backendOrigin + source,
       })) : [],

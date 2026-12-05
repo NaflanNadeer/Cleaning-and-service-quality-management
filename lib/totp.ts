@@ -23,7 +23,7 @@ export function verifyTotp(secret: string, value: unknown, after: number) {
 }
 
 export function useSecondFactor(account: string, value: unknown) {
-  const row = db.prepare('SELECT secret,last_step AS lastStep FROM second_factors WHERE account=? AND enabled=1').get(account) as { secret: string; lastStep: number } | undefined
+  const row = db.prepare('SELECT secret,last_step AS "lastStep" FROM second_factors WHERE account=? AND enabled=1').get(account) as { secret: string; lastStep: number } | undefined
   if (!row) return true
   const step = verifyTotp(row.secret, value, row.lastStep)
   return step !== null && !!db.prepare('UPDATE second_factors SET last_step=? WHERE account=? AND last_step<?').run(step, account, step).changes

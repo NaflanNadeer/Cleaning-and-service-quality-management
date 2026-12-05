@@ -45,8 +45,8 @@ export async function deliverNotifications() {
         SELECT 1 FROM notification_settings s JOIN accounts a ON s.account=a.id JOIN notifications n ON n.account=a.id
         WHERE s.account=? AND n.event_key=? AND s.email=1 AND a.active=1 AND n.read=0 AND n.created>=s.since
       )
-      ON CONFLICT(account,event_key) DO UPDATE SET attempts=attempts+1,next_attempt=excluded.next_attempt
-      WHERE sent=0 AND attempts<4 AND next_attempt<=?
+      ON CONFLICT(account,event_key) DO UPDATE SET attempts=notification_delivery.attempts+1,next_attempt=excluded.next_attempt
+      WHERE notification_delivery.sent=0 AND notification_delivery.attempts<4 AND notification_delivery.next_attempt<=?
       RETURNING attempts
     `).get(item.account, item.event_key, Date.now() + 300_000, item.account, item.event_key, Date.now()))
     if (!claim) continue

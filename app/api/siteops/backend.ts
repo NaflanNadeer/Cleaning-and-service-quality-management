@@ -94,7 +94,7 @@ export async function GET(req: NextRequest) {
     if (location) requireThat(scopedSite, 'This location QR is unavailable to your account.', 404)
     const accounts = user.role === 'owner' ? db.prepare(`
       SELECT a.id,COALESCE(root.email,a.email) AS email,CASE WHEN a.role='manager' AND a.scope<>'' THEN 'supervisor' ELSE a.role END AS role,
-      a.active,CASE WHEN l.account IS NULL THEN a.password='' ELSE l.accepted=0 END AS pending
+      a.active,CASE WHEN (l.account IS NULL AND a.password='') OR l.accepted=0 THEN 1 ELSE 0 END AS pending
       FROM accounts a LEFT JOIN workspace_links l ON l.account=a.id LEFT JOIN accounts root ON root.id=l.identity
       WHERE a.tenant=? AND a.id<>? ORDER BY 2
     `).all(user.tenant, user.id) : []
@@ -257,7 +257,7 @@ export async function POST(req: NextRequest) {
       const source = req.headers.get('x-real-ip') || req.headers.get('x-forwarded-for')?.split(',')[0] || 'local'
       const key = hash(String(action) + ':' + source.slice(0, 128))
       const now = Date.now()
-      const limit = db.prepare('INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN until<=? THEN 1 ELSE hits+1 END, until=CASE WHEN until<=? THEN excluded.until ELSE until END RETURNING hits').get(key, now + 900_000, now, now) as { hits: number }
+      const limit = db.prepare('INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN limits.until<=? THEN 1 ELSE limits.hits+1 END, until=CASE WHEN limits.until<=? THEN excluded.until ELSE limits.until END RETURNING hits').get(key, now + 900_000, now, now) as { hits: number }
       requireThat(limit.hits <= 25, 'Too many attempts. Try again later.', 429)
       if (action === 'demo') {
         requireThat(process.env.SITEOPS_DEMO === '1', 'Demo access is disabled.', 403)
@@ -363,7 +363,7 @@ export async function POST(req: NextRequest) {
           if (action === 'mfa-start') {
             requireThat(!factor?.enabled, 'An authenticator is already enabled.')
             const secret = newTotpSecret()
-            db.prepare('INSERT OR REPLACE INTO second_factors VALUES(?,?,0,-1)').run(identity, secret)
+            db.prepare('INSERT INTO second_factors VALUES(?,?,0,-1) ON CONFLICT(account) DO UPDATE SET secret=excluded.secret, enabled=0, last_step=-1').run(identity, secret)
             return { secret }
           }
           if (action === 'mfa-confirm') {

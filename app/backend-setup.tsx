@@ -10,9 +10,9 @@ export default function BackendSetup() {
       <h1>Connect the SiteOps backend</h1>
       <p>SiteOps needs a persistent backend for accounts, work orders, and evidence.</p>
       <ol className="backend-steps">
-        <li>Run the SiteOps Docker image on a host with persistent storage and an HTTPS URL.</li>
-        <li>In Vercel, set <code>SITEOPS_BACKEND_URL</code> to that backend’s HTTPS origin.</li>
-        <li>Redeploy this Vercel project.</li>
+        <li>Connect a Neon database from the Vercel project’s Storage tab.</li>
+        <li>Check that Production has the <code>DATABASE_URL</code> or <code>POSTGRES_URL</code> environment variable.</li>
+        <li>Redeploy this Vercel project to apply the connection.</li>
       </ol>
       <a className="button secondary" href="https://github.com/NaflanNadeer/Cleaning-and-service-quality-management/blob/main/docs/VERCEL.md">Read the deployment guide</a>
     </div></main>

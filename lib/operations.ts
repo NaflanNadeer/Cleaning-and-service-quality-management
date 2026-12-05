@@ -293,7 +293,7 @@ export function generate(user: Actor, recordAudit = true) {
   requireThat(isManager(user), 'Permission denied.', 403)
   let count = 0
   const today = qatarDate()
-  const mark = db.prepare('INSERT OR IGNORE INTO occurrences VALUES(?,?,?)')
+  const mark = db.prepare('INSERT INTO occurrences VALUES(?,?,?) ON CONFLICT DO NOTHING')
   const rows = entries(user.tenant)
   const closures = rows.filter(row => row.kind === 'closures' && row.status === 'Active')
   for (const row of rows.filter(row => row.kind === 'schedules' && row.status === 'Active')) {
@@ -495,12 +495,9 @@ export function reviseChecklist(user: Actor, id: string, items: unknown) {
 
 function requireCapacity(user: Actor, kind: 'sites' | 'workforce') {
   const plan = subscription(user.tenant, user.demo)
-  const row = db.prepare(`
-    SELECT COUNT(*) AS count FROM entries WHERE tenant=? AND kind=? AND status='Active'
-    AND (kind='workforce' OR json_extract(data,'$.kind')='Site')
-  `).get(user.tenant, kind) as { count: number }
+  const count = entries(user.tenant).filter(row => row.kind === kind && row.status === 'Active' && (kind === 'workforce' || row.data.kind === 'Site')).length
   const limit = kind === 'sites' ? plan.sites : plan.employees
-  requireThat(row.count < limit, 'Your plan has reached its ' + (kind === 'sites' ? 'site' : 'employee') + ' limit.', 409)
+  requireThat(count < limit, 'Your plan has reached its ' + (kind === 'sites' ? 'site' : 'employee') + ' limit.', 409)
 }
 
 export function transferStock(user: Actor, id: string, destination: unknown, quantity: unknown, reason: unknown) {

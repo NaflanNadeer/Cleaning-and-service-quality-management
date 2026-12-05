@@ -5,7 +5,7 @@ const [command, tenant, plan] = process.argv.slice(2)
 if (command === 'list') {
   console.table(db.prepare(`
     SELECT t.id, t.name, COALESCE(s.plan,'Starter') AS plan,
-    datetime(s.trial_end / 1000,'unixepoch') AS trial_end_utc
+    s.trial_end AS trial_end_epoch_ms
     FROM tenants t LEFT JOIN subscriptions s ON s.tenant=t.id
     WHERE t.demo=0 ORDER BY t.name
   `).all())

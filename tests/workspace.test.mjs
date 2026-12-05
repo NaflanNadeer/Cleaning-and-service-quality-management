@@ -8,12 +8,26 @@ import { createServer } from 'node:net'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright'
 import sharp from 'sharp'
-import { createHmac } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import pg from 'pg'
 
 let server
 let database
 let base
+let pgFixture
+let pgSchema
+let pgUrl
+
+async function fixture(sql, ...values) {
+  if (pgFixture) {
+    let parameter = 0
+    const statement = sql.replace(/\?/g, () => '$' + ++parameter)
+    return (await pgFixture.query(statement, values)).rows[0]
+  }
+  const local = new DatabaseSync(join(database, 'test.sqlite'))
+  try { return local.prepare(sql).get(...values) } finally { local.close() }
+}
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 before(async () => {
@@ -24,8 +38,17 @@ before(async () => {
   await new Promise(resolve => socket.close(resolve))
   database = await mkdtemp(join(tmpdir(), 'siteops-test-'))
   base = 'http://127.0.0.1:' + port
+  if (process.env.SITEOPS_TEST_POSTGRES_URL) {
+    pgSchema = 'siteops_test_' + randomUUID().replaceAll('-', '')
+    pgUrl = new URL(process.env.SITEOPS_TEST_POSTGRES_URL)
+    pgUrl.searchParams.set('options', '-c search_path=' + pgSchema)
+    pgFixture = new pg.Client({ connectionString: pgUrl.href })
+    await pgFixture.connect()
+    await pgFixture.query('CREATE SCHEMA ' + pgSchema)
+  }
+  const { DATABASE_URL, POSTGRES_URL, STORAGE_DATABASE_URL, SITEOPS_BACKEND_URL, VERCEL, ...testEnvironment } = process.env
   server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(port)], {
-    env: { ...process.env, SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, STRIPE_SECRET_KEY: 'synthetic-provider-key', STRIPE_WEBHOOK_SECRET: 'synthetic-webhook-secret' },
+    env: { ...testEnvironment, ...(pgUrl ? { DATABASE_URL: pgUrl.href, VERCEL: '1', CRON_SECRET: 'test-cron-secret' } : {}), SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, STRIPE_SECRET_KEY: 'synthetic-provider-key', STRIPE_WEBHOOK_SECRET: 'synthetic-webhook-secret' },
     stdio: 'inherit',
   })
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -40,6 +63,9 @@ after(async () => {
     const exit = once(server, 'exit')
     server.kill('SIGTERM')
     await exit
+  }
+  if (pgFixture) {
+    try { await pgFixture.query('DROP SCHEMA IF EXISTS ' + pgSchema + ' CASCADE') } finally { await pgFixture.end() }
   }
   if (database) await rm(database, { recursive: true, force: true })
 })
@@ -207,10 +233,8 @@ test('one-time invitations, authenticator, and platform access', async () => {
   await owner.send({ action: 'mfa-confirm', password, code: authenticatorCode(secret, -1) })
   const second = client()
   await second.send({ action: 'login', email, password }, 401)
-  const local = new DatabaseSync(join(database, 'test.sqlite'))
-  const operator = local.prepare('SELECT id,tenant FROM accounts WHERE email=?').get(email)
-  local.prepare('INSERT INTO platform_operators VALUES(?,?)').run(operator.id, new Date().toISOString())
-  local.close()
+  const operator = await fixture('SELECT id,tenant FROM accounts WHERE email=?', email)
+  await fixture('INSERT INTO platform_operators VALUES(?,?)', operator.id, new Date().toISOString())
   assert.equal((await owner.platform()).status, 200)
   const code = authenticatorCode(secret)
   assert.equal((await owner.platform({ action: 'set-plan', tenant: operator.tenant, plan: 'Professional', code })).status, 200)
@@ -270,10 +294,9 @@ test('payment webhook checks signatures and settles a matching invoice once', as
   const owner = client()
   const email = 'billing-test@example.test'
   await owner.send({ action: 'register', name: 'Billing test', email, password: 'synthetic-test-password' })
-  const local = new DatabaseSync(join(database, 'test.sqlite'))
-  const { tenant } = local.prepare('SELECT tenant FROM accounts WHERE email=?').get(email)
-  local.prepare('INSERT INTO invoices(id,tenant,plan,amount_minor,period,issued) VALUES(?,?,?,?,?,?)').run('test-invoice', tenant, 'Starter', 14900, '2026-12', new Date().toISOString())
-  local.prepare('INSERT INTO checkout_attempts(id,invoice,expires,provider) VALUES(?,?,?,?)').run('test-attempt', 'test-invoice', Date.now() / 1000 + 300, 'cs_test_123')
+  const { tenant } = await fixture('SELECT tenant FROM accounts WHERE email=?', email)
+  await fixture('INSERT INTO invoices(id,tenant,plan,amount_minor,period,issued) VALUES(?,?,?,?,?,?)', 'test-invoice', tenant, 'Starter', 14900, '2026-12', new Date().toISOString())
+  await fixture('INSERT INTO checkout_attempts(id,invoice,expires,provider) VALUES(?,?,?,?)', 'test-attempt', 'test-invoice', Math.floor(Date.now() / 1000) + 300, 'cs_test_123')
   const send = (amount, valid) => {
     const body = JSON.stringify({ type: 'checkout.session.completed', data: { object: {
       id: 'cs_test_123', mode: 'payment', currency: 'qar', amount_total: amount, payment_status: 'paid',
@@ -283,17 +306,15 @@ test('payment webhook checks signatures and settles a matching invoice once', as
     const digest = createHmac('sha256', valid ? 'synthetic-webhook-secret' : 'incorrect-secret').update(time + '.' + body).digest('hex')
     return fetch(base + '/api/payment-webhook', { method: 'POST', body, headers: { 'stripe-signature': 't=' + time + ',v1=' + digest } })
   }
-  try {
+  {
     assert.equal((await send(14900, false)).status, 400)
     assert.equal((await send(14901, true)).status, 200)
-    assert.equal(local.prepare("SELECT paid FROM invoices WHERE id='test-invoice'").get().paid, null)
+    assert.equal((await fixture("SELECT paid FROM invoices WHERE id='test-invoice'")).paid, null)
     assert.equal((await send(14900, true)).status, 200)
     assert.equal((await send(14900, true)).status, 200)
-    assert.equal(local.prepare("SELECT COUNT(*) AS count FROM audit WHERE entry='test-invoice' AND action='invoice:payment-recorded'").get().count, 1)
+    assert.equal(Number((await fixture("SELECT COUNT(*) AS count FROM audit WHERE entry='test-invoice' AND action='invoice:payment-recorded'")).count), 1)
     const { billing } = await (await owner.get()).json()
     assert.ok(billing.invoices.find(invoice => invoice.id === 'test-invoice').paid)
-  } finally {
-    local.close()
   }
 })
 
@@ -513,4 +534,11 @@ test('contract SLA snapshots responses, exceptions and quality without exposing 
   assert.equal(saved.data.slaContract, contract)
   assert.ok(saved.data.slaCompletedAt < saved.data.slaDueAt)
   assert.match(saved.data.slaException, /alternate/)
+})
+
+test('Vercel scheduler requires its secret and can run scheduled jobs', { skip: !process.env.SITEOPS_TEST_POSTGRES_URL }, async () => {
+  assert.equal((await fetch(base + '/api/cron')).status, 401)
+  const response = await fetch(base + '/api/cron', { headers: { Authorization: 'Bearer test-cron-secret' } })
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { ok: true })
 })

@@ -14,7 +14,7 @@
 | Intelligence | Tenant-scoped operational analysis using database counts, optional OpenAI draft summaries using aggregate counts only, and per-workspace usage limits |
 | Qatar | Operational dates use Asia/Qatar, money is entered and displayed in QAR, address fields include zone, street and building, and Arabic with RTL is available for the dashboard, navigation, catalogue form labels and selected screens |
 
-The current implementation uses Next.js, TypeScript and Node’s embedded SQLite driver. It uses tenant-filtered SQL for records and resolves linked IDs under the applicable tenant and user scope. Business records are stored as typed-by-module JSON payloads with relational tenant membership, attachment and occurrence constraints. The M0 documents describe the target design.
+The current implementation uses Next.js and TypeScript with SQLite for local or persistent-host use and PostgreSQL for Vercel and Neon. It uses tenant-filtered SQL for records and resolves linked IDs under the applicable tenant and user scope. Business records are stored as typed-by-module JSON payloads with relational tenant membership, attachment and occurrence constraints. The M0 documents describe the target design.
 
 ## Remaining full-product scope
 
@@ -25,8 +25,6 @@ The current implementation uses Next.js, TypeScript and Node’s embedded SQLite
 - Multi-line purchase orders and supplier invoicing, recurring competency certification and a formal safety document revision workflow.
 - Branded PDF, advanced analytics and full profitability accounting, WhatsApp and web-push automation.
 - Live payment onboarding and end-to-end provider verification, automated invoicing and tax rules, richer platform administration and feature entitlements, broader AI assistants and Saqrih integrations.
-- PostgreSQL adapter and migration, production load testing, hosting recovery drill, security review and commercial deployment.
+- Production Neon deployment verification and load testing, hosting recovery drill, security review and commercial deployment.
 
-The first release uses a single SQLite database on persistent storage. It keeps the authorization and reporting scope small enough to verify using synthetic workspaces.
-
-The Vercel frontend forwards the application API to a separately hosted persistent Node.js backend. See [Vercel deployment](VERCEL.md) for environment variables and the storage topology.
+A deployed Neon database can use the SQLite import command when migrating an existing workspace. See [Vercel deployment](VERCEL.md) for connection variables and setup verification.

@@ -1,27 +1,34 @@
-# Deploy SiteOps with Vercel
+# Deploy SiteOps with Vercel and Neon
 
-Vercel serves the Next.js interface. A separate always-on Node.js deployment handles authenticated API requests, SQLite, evidence storage and the scheduling worker. The supplied Dockerfile runs the backend. Use a host with durable local storage. This topology keeps database and attachment writes on that host.
+SiteOps can run its frontend and API on Vercel and persist workspaces, accounts, and evidence in Neon PostgreSQL. A separate backend is optional.
 
-## Persistent backend
+## Connect Neon
 
-1. Build the Docker image from this repository and start it as an HTTPS service. Mount a durable volume at `/data`. The image defaults to `SITEOPS_DB=/data/siteops.sqlite`. An existing SQLite backup can be restored while the service is stopped.
-2. Run `npm run worker` from the same image on the same host, using the same mounted database volume. SQLite WAL requires both processes to share a local filesystem. Use one backend instance unless the storage architecture changes.
-3. Set `SITEOPS_PUBLIC_URL` on the backend to the exact URL users will open on Vercel, such as `https://siteops.example.com`. This controls the browser origin check and public QR and recovery links. Set `SITEOPS_DEMO=0`.
-4. Keep the backend at a separate origin, such as `https://siteops-api.example.com`. Allow HTTPS requests to its API routes. The backend applies the application’s authorization independently of Vercel.
+1. In the Vercel **siteops** project, open **Storage** and confirm the Neon database is connected to **Production**. The app reads `DATABASE_URL`, `POSTGRES_URL`, or `STORAGE_DATABASE_URL`, in that order. Use your Neon pooled connection string with TLS enabled. Keep it in a server-side project environment variable.
+2. Set the project's Node.js version to **24.x**. Set `SITEOPS_PUBLIC_URL` to the exact HTTPS address customers will open (for example, `https://siteops-gold.vercel.app` if assigned to the production deployment). Leave `SITEOPS_DEMO` unset for production.
+3. Set a random `CRON_SECRET` in Production to enable the included daily Vercel Cron. It runs at 01:00 UTC (04:00 in Qatar). For more frequent scheduling and email delivery, run `npm run worker` on a persistent host with the same Neon connection, or configure a more frequent Vercel cron schedule on a supporting plan.
+4. Redeploy GitHub `main` to Production. Verify the deployment’s **Visit** link, then verify the custom `vercel.app` domain in the project’s **Domains** settings. Register a workspace, sign out and back in, and verify that work orders and uploaded evidence persist across requests.
 
-## Vercel
+The app initializes its schema on the first API request. The Neon database role must be able to create tables and indexes. Keep Preview on a separate Neon branch or disable its database credentials. When neither Neon nor an external backend is configured, Vercel shows a setup page and the data API returns HTTP 503.
 
-1. Import the GitHub repository into Vercel using **Next.js** and Node.js **24.x**.
-2. Set `SITEOPS_BACKEND_URL` to the backend HTTPS origin without a path. Leave `SITEOPS_DEMO` unset for a normal deployment.
-3. Deploy and open the canonical frontend URL. API requests use the frontend’s same-origin paths, which Vercel rewrites to the backend. For each separate preview environment, use a separate backend and database configured with the preview’s public origin.
-4. Verify registration, sign-in, QR links, evidence upload and download, and a scheduled worker run. Restart the backend and verify that the data persists. Keep regular database backups off the backend host.
+## Existing SQLite data
 
-A Vercel deployment with no backend URL shows a setup page and returns HTTP 503 for data requests. Adding the environment variable requires a redeploy. The Vercel frontend does not open a writable SQLite database. If you want a single host today, run the Docker image and worker directly on a host with a persistent volume.
+Neon starts with an empty database. If you have an existing SiteOps workspace on SQLite, stop writes, take a backup, and run the migration against a new empty Neon database before allowing Vercel traffic:
 
-## Optional invoice checkout
+```sh
+npm run backup -- /path/to/siteops-copy.sqlite
+# Set DATABASE_URL securely in the migration process only.
+npm run migrate-sqlite -- /path/to/siteops-copy.sqlite
+```
 
-Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` on the persistent backend only. Register `/api/payment-webhook` at the public Vercel origin for `checkout.session.completed` and `checkout.session.expired`. Use the webhook signing secret for that endpoint. Begin with Stripe test mode and a test invoice. Verify that QAR payments are supported by your activated merchant account before switching to live keys.
+The migration refuses a target that already has workspaces. It transfers tenant data, accounts, billing and evidence. Users must sign in again. Reissue any pending invitations and recovery links. Use Neon’s backup and restore features for PostgreSQL after migration.
 
-Owners open invoice checkout from workspace settings. A browser redirect never marks an invoice paid. Only a verified webhook with a matching invoice, checkout, amount and currency updates settlement. Platform staff can also reconcile payments received outside Stripe when an invoice has no active checkout. A checkout with an unconfirmed provider outcome remains locked until reconciliation.
+## Alternative deployment with SQLite
 
-Field submissions send checklist responses and up to 4 MB total photo data in one request. If your backend gateway applies its own upload limit, allow 4.1 MB for these authenticated requests.
+Run the supplied Docker image as an HTTPS service with a durable volume at `/data` and start a worker with the same local database volume. To use Vercel solely as the frontend, set `SITEOPS_BACKEND_URL` to the separate backend’s HTTPS origin. Neon variables take precedence when both configurations exist. Set `SITEOPS_PUBLIC_URL` on the backend to the public frontend URL.
+
+## Optional providers
+
+Set Stripe and SMTP keys on the host handling the API. For invoice checkout, register the public `/api/payment-webhook` endpoint for `checkout.session.completed` and `checkout.session.expired` and set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. Verify test checkout and QAR support before using live keys.
+
+Field submissions send checklist responses and up to 4 MB total photo data in one request. If your deployment uses an external gateway, allow 4.1 MB for these authenticated requests.

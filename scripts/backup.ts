@@ -6,6 +6,7 @@ import { db } from '../lib/db'
 async function main() {
   const destination = process.argv[2]
   if (!destination) throw new Error('Supply a new destination path.')
+  if (!(db instanceof DatabaseSync)) throw new Error('For Neon, use its managed backup or pg_dump.')
   const target = resolve(destination)
   closeSync(openSync(target, 'wx', 0o600))
   await backup(db, target)

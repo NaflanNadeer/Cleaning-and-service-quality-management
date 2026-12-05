@@ -79,7 +79,7 @@ export async function insight(user: Actor, input: unknown, polish: boolean) {
     const remaining = transaction(() => {
       const limit = Math.min(100, Math.max(1, Number(process.env.SITEOPS_AI_DAILY_LIMIT) || 20))
       const usage = db.prepare(`INSERT INTO ai_usage VALUES(?,?,1)
-        ON CONFLICT(tenant,day) DO UPDATE SET requests=requests+1 WHERE requests<?
+        ON CONFLICT(tenant,day) DO UPDATE SET requests=ai_usage.requests+1 WHERE ai_usage.requests<?
         RETURNING requests`).get(user.tenant, today, limit)
       return !!usage
     })

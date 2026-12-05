@@ -25,7 +25,7 @@ export function GET(request: NextRequest) {
   try {
     operator(request)
     return json({
-      tenants: db.prepare(`SELECT t.id,t.name,COALESCE(s.plan,'Starter') AS plan,s.trial_end AS trialEnd
+      tenants: db.prepare(`SELECT t.id,t.name,COALESCE(s.plan,'Starter') AS plan,s.trial_end AS "trialEnd"
         FROM tenants t LEFT JOIN subscriptions s ON s.tenant=t.id WHERE t.demo=0 ORDER BY t.name LIMIT 500`).all(),
       invoices: db.prepare(`SELECT i.id,t.name,i.plan,i.amount_minor AS amount,i.period,i.paid,i.reference
         FROM invoices i JOIN tenants t ON t.id=i.tenant ORDER BY i.issued DESC LIMIT 500`).all(),

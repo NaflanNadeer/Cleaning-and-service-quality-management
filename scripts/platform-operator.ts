@@ -9,7 +9,7 @@ transaction(() => {
   if (!account) throw new Error('Account unavailable.')
   if (action === 'grant') {
     if (!account.enabled) throw new Error('Enable the account authenticator before granting access.')
-    db.prepare('INSERT OR IGNORE INTO platform_operators VALUES(?,?)').run(account.id, new Date().toISOString())
+    db.prepare('INSERT INTO platform_operators VALUES(?,?) ON CONFLICT DO NOTHING').run(account.id, new Date().toISOString())
   } else db.prepare('DELETE FROM platform_operators WHERE account=?').run(account.id)
   audit(account.tenant, 'local-platform-operator', 'platform:' + action, account.id)
 })
