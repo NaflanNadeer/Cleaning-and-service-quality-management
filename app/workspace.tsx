@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, Building2, CalendarDays, CalendarRange, ChartNoAxesCombined, Check, ChevronDown, CircleCheck, ClipboardCheck, ClipboardList, Clock3, FileCheck2, GraduationCap, LayoutGrid, LogOut, MapPin, Menu, Package, Plus, QrCode, Search, Settings, Shield, Sparkles, TriangleAlert, UsersRound, Wallet, Wrench, X, MessageSquare, ListChecks, LocateFixed, Layers3 } from 'lucide-react'
+import { deleteVault } from '../lib/field-vault'
 import { clearCompletions, pendingCompletions, queueCompletion, removeCompletion } from '../lib/offline'
 import { contractMetrics, minorUnits as toMinor } from '../lib/contract-metrics'
 import { translate, type Locale } from '../lib/locale'
@@ -47,6 +48,8 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [page, setPage] = useState('overview')
+  const [emailRecovery, setEmailRecovery] = useState(false)
+  const [requestReset, setRequestReset] = useState(false)
   const [register, setRegister] = useState(false)
   const [mobile, setMobile] = useState(false)
   const [search, setSearch] = useState('')
@@ -123,6 +126,10 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           }
         }
         const signedIn = await load()
+        if (!signedIn && !cancelled) {
+          const response = await fetch(endpoint + '?capabilities', { cache: 'no-store' })
+          if (response.ok && !cancelled) setEmailRecovery(!!(await response.json()).recoveryEmail)
+        }
         if (!signedIn && !cancelled && demoEnabled && new URLSearchParams(window.location.search).get('demo') === '1') {
           window.history.replaceState({}, '', '/')
           await api({ action: 'demo' })
@@ -188,7 +195,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       const result = await api(payload)
       if (!(payload instanceof FormData) && payload.action === 'logout') {
         if (accountId) {
-          try { await clearCompletions(accountId) } catch { /* Storage may be disabled. */ }
+          try { await clearCompletions(accountId); await deleteVault(accountId) } catch { /* Storage may be disabled. */ }
         }
         setPendingIds([])
         setSnapshot(undefined)
@@ -247,9 +254,16 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
     {error && <div role="alert" className="alert">{error}</div>}
     <button className="button primary" disabled={busy}>Save password</button></form>
   </div></main></div>
+  if (!snapshot && requestReset) return <div className="auth"><aside className="auth-story"><Brand /></aside><main className="auth-main"><div className="auth-card">
+    <h1>Reset your password</h1><form className="form" onSubmit={event => {
+      event.preventDefault()
+      void run({ action: 'request-reset', ...formValues(event.currentTarget) }, () => setRequestReset(false), 'If that email belongs to an account, a reset link will be sent.')
+    }}><label>Email address<input name="email" type="email" required maxLength={254} autoComplete="email" /></label>{error && <div className="alert" role="alert">{error}</div>}
+    <button className="button primary" disabled={busy}>Send reset link</button><button className="text-button" type="button" onClick={() => { setError(''); setRequestReset(false) }}>Back to sign in</button></form>
+  </div></main></div>
   if (!snapshot) return <div className="auth">
     <aside className="auth-story"><Brand /><div><span className="eyebrow">CLEANING OPERATIONS SOFTWARE</span><h1>{t('Every service.')}<br /><em>{t('Verified.')}</em></h1><p>Plan work, verify service quality, and keep customers informed from one workspace.</p></div><span>Designed for Qatar · Asia/Qatar · QAR</span></aside>
-    <main className="auth-main"><div className="auth-card">{localeButton}<h1>{t(register ? 'Create a workspace' : 'Welcome to SiteOps')}</h1><p>{t(register ? 'Set up your company’s operations workspace.' : 'Sign in to your cleaning operations workspace.')}</p>
+    <main className="auth-main"><div className="auth-card">{localeButton}<a href="/field" className="button secondary locale-button">Offline assignments</a><h1>{t(register ? 'Create a workspace' : 'Welcome to SiteOps')}</h1><p>{t(register ? 'Set up your company’s operations workspace.' : 'Sign in to your cleaning operations workspace.')}</p>
       <form className="form" onSubmit={event => { event.preventDefault(); void run({ action: register ? 'register' : 'login', ...formValues(event.currentTarget) }, undefined, '') }}>
         {register && <label>{t('Company name')}<input name="name" required minLength={2} maxLength={100} autoComplete="organization" /></label>}
         <label>{t('Email address')}<input required type="email" name="email" autoComplete="email" maxLength={254} /></label>
@@ -260,6 +274,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         <button className="button primary" disabled={busy}>{t(register ? 'Create workspace' : 'Sign in')} <ArrowRight size={17} /></button>
       </form>
       <button className="text-button" onClick={() => { setRegister(!register); setError('') }}>{t(register ? 'Already have an account? Sign in' : 'New to SiteOps? Create a workspace')}</button>
+      {emailRecovery && !register && <button className="text-button" onClick={() => { setError(''); setNotice(''); setRequestReset(true) }}>Forgot password?</button>}
       {demoEnabled && <button className="button secondary demo-button" disabled={busy} onClick={() => void run({ action: 'demo' }, undefined, '')}><Sparkles size={16} /> Explore demo workspace</button>}
     </div></main>
   </div>
@@ -270,7 +285,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   const manager = user.role === 'owner' || user.role === 'manager'
   const supervisor = user.role === 'supervisor'
   const canReview = manager || supervisor
-  const allowed = manager ? undefined : supervisor ? ['overview', 'work', 'sites', 'workforce', 'inspection-templates', 'inspections', 'corrections', 'requests'] : user.role === 'customer' ? ['overview', 'sites', 'requests', 'service-reports'] : ['overview', 'work', 'sites', 'shifts', 'corrections', 'training']
+  const allowed = manager ? undefined : supervisor ? ['overview', 'work', 'sites', 'workforce', 'inspection-templates', 'inspections', 'corrections', 'requests', 'safety-documents'] : user.role === 'customer' ? ['overview', 'sites', 'requests', 'service-reports'] : ['overview', 'work', 'sites', 'shifts', 'corrections', 'training', 'safety-documents']
   const current = allowed && !allowed.includes(page) ? 'overview' : page
   const module = modules[current]
   const work = rows('work')
@@ -283,7 +298,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   const sites = rows('sites').filter(row => row.status === 'Active')
   const shown = rows(current).filter(row => (!siteFilter || (current === 'sites' ? row.id : row.data.site) === siteFilter) && (!status || row.status === status) && (!search || [row.title, row.status, ...Object.values(row.data).map(value => named(value) === '—' ? value : named(value))].join(' ').toLowerCase().includes(search.toLowerCase())))
   const record = entries.find(row => row.id === selected)
-  const canCreate = (manager && current !== 'stock-movement') || (supervisor && ['inspections', 'corrections', 'requests'].includes(current)) || (user.role === 'customer' && current === 'requests')
+  const canCreate = (manager && !['stock-movement', 'purchase-receipts'].includes(current)) || (supervisor && ['inspections', 'corrections', 'requests'].includes(current)) || (user.role === 'customer' && current === 'requests')
 
   function createForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -334,7 +349,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       : row.kind === 'shifts' ? { Scheduled: 'Checked in', 'Checked in': 'Checked out' }[row.status]
       : row.kind === 'corrections' ? { Open: 'Ready for review', 'Ready for review': canReview && !needsReinspection ? 'Verified' : undefined }[row.status]
       : row.kind === 'requests' && canReview ? { Open: 'In review', 'In review': 'Resolved' }[row.status]
-      : row.kind === 'training' && manager && row.status === 'Assigned' ? 'Completed' : undefined
+      : row.kind === 'training' && manager && row.status === 'Assigned' && row.data.passingScore === undefined ? 'Completed' : undefined
     const actionName = next ? ({ 'In progress': 'Start work', Completed: row.kind === 'work' ? 'Complete work' : 'Mark completed', 'Checked in': 'Check in', 'Checked out': 'Check out', 'Ready for review': 'Submit for review', Verified: 'Verify correction', 'In review': 'Start review', Resolved: 'Resolve request' }[next] || next) : ''
     return <>
       {canReview && needsReinspection && row.status === 'Ready for review' && originalInspection?.data.inspector !== user.id && <button className="button primary" onClick={() => {
@@ -361,13 +376,46 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       </form>}
       {canReview && row.kind === 'corrections' && row.status === 'Ready for review' && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'Open' })}>Reopen correction</button>}
       {manager && row.kind === 'shifts' && row.status === 'Scheduled' && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'Absent' })}>Mark absent</button>}
-      {manager && ['customers','sites','workforce','contracts','services','closures','suppliers','inspection-templates','safety-documents','checklists','schedules','assets','safety'].includes(row.kind) && <label className="status-editor">Change status<select value={row.status} disabled={busy} onChange={event => void run({ action: 'status', id: row.id, status: event.target.value })}>{modules[row.kind].states.map(value => <option key={value}>{value}</option>)}</select></label>}
+      {manager && ['customers','sites','workforce','contracts','services','closures','suppliers','inspection-templates','checklists','schedules','assets','safety'].includes(row.kind) && <label className="status-editor">Change status<select value={row.status} disabled={busy} onChange={event => void run({ action: 'status', id: row.id, status: event.target.value })}>{modules[row.kind].states.map(value => <option key={value}>{value}</option>)}</select></label>}
       {row.kind === 'work' && row.status === 'Completed' && row.data.answers && <div className="action-form"><h3>Checklist responses</h3><dl className="record-data">{checklistFields(row.data.items).map((field, index) => {
         const value: unknown = JSON.parse(row.data.answers)[index]
         return <div key={index}><dt>{field.title}</dt><dd>{value === true ? 'Confirmed' : String(value ?? '')}</dd></div>
       })}</dl></div>}
       {manager && row.kind === 'checklists' && row.status === 'Published' && <form className="form action-form" onSubmit={event => { event.preventDefault(); const values = formValues(event.currentTarget); void run({ action: 'revise-checklist', id: row.id, items: values.items }, result => { if (typeof result.id === 'string') setSelected(result.id) }, 'Checklist version saved.') }}><label>Revise checklist items<textarea name="items" required maxLength={4000} defaultValue={row.data.items} /></label><button className="button secondary" disabled={busy}>Publish new version</button></form>}
       {manager && row.kind === 'inventory' && <form className="form action-form" onSubmit={event => { event.preventDefault(); const values = formValues(event.currentTarget); void run({ action: 'stock', id: row.id, amount: Number(values.units), reason: values.reason }) }}><label>Quantity adjustment<input required type="number" name="units" placeholder="e.g. −3 or 10" /></label><label>Reason<input required name="reason" maxLength={250} /></label><button className="button primary" disabled={busy}>Record movement</button></form>}
+      {manager && row.kind === 'purchase-orders' && <div className="action-form">
+        <h3>{row.data.received || '0'} of {row.data.quantity} received</h3>
+        <div className="heading-actions">{row.status === 'Draft' && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'Ordered' })}>Mark ordered</button>}
+        {['Draft','Ordered'].includes(row.status) && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'Cancelled' })}>Cancel order</button>}</div>
+        {['Ordered','Partially received'].includes(row.status) && <form className="form" onSubmit={event => {
+          event.preventDefault()
+          const form = formValues(event.currentTarget)
+          void run({ action: 'purchase-receipt', id: row.id, ...form, quantity: Number(form.quantity) })
+        }}><label>Delivery reference<input name="reference" required maxLength={120} /></label><label>Quantity received<input name="quantity" type="number" min={1} max={Number(row.data.quantity) - Number(row.data.received)} required /></label><button className="button primary" disabled={busy}>Receive stock</button></form>}
+      </div>}
+      {row.kind === 'safety-documents' && <div className="action-form">
+        {row.data.attachment && <p><a className="button secondary" href={endpoint + '?file=' + row.data.attachment}><ArrowDownToLine size={16} /> Download safety PDF</a></p>}
+        {manager && row.status === 'Draft' && <label className="upload">Attach a PDF<input type="file" accept="application/pdf" disabled={busy} onChange={event => {
+          const input = event.currentTarget
+          const file = input.files?.[0]
+          if (!file) return
+          const form = new FormData()
+          form.set('action', 'safety-attachment')
+          form.set('id', row.id)
+          form.set('file', file)
+          void run(form)
+          input.value = ''
+        }} /></label>}
+        {manager && <div className="heading-actions">{row.status === 'Draft' && <button className="button primary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'In review' })}>Submit for approval</button>}{row.status === 'In review' && <><button className="button secondary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'Draft' })}>Return to draft</button>{row.data.preparedBy !== user.id && <button className="button primary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'Active' })}>Approve document</button>}</>}{row.status === 'Active' && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'Archived' })}>Archive document</button>}</div>}
+      </div>}
+      {row.kind === 'training' && row.data.passingScore !== undefined && <div className="action-form">
+        {row.data.assessmentScore !== undefined && <p>Assessment score {row.data.assessmentScore}% · {row.data.assessmentNotes}</p>}
+        {manager && row.status === 'Assigned' && <form className="form" onSubmit={event => {
+          event.preventDefault()
+          const form = formValues(event.currentTarget)
+          void run({ action: 'assess-training', id: row.id, ...form, score: Number(form.score) })
+        }}><label>Assessment score (%)<input name="score" type="number" min={0} max={100} required /></label><label>Assessment notes<textarea name="notes" maxLength={1000} required /></label><button className="button primary" disabled={busy}>Record assessment</button></form>}
+      </div>}
       {manager && row.kind === 'contracts' && ['Active','Expired'].includes(row.status) && !row.data.successor && <form className="form action-form" onSubmit={event => {
         event.preventDefault()
         void run({ action: 'renew-contract', id: row.id, ...formValues(event.currentTarget) }, result => { if (typeof result.id === 'string') setSelected(result.id) }, 'Renewal draft created.')
@@ -435,7 +483,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       <div className="modal-heading"><div><span className="eyebrow">{dialog ? 'WORKSPACE' : label(record!.kind).toUpperCase()}</span><h2>{dialog === 'invitation' ? 'Invitation link' : dialog === 'profile' ? user.name : dialog === 'activity' ? 'Recent activity' : dialog === 'notifications' ? 'Notifications' : dialog === 'provision' ? 'Add an account' : dialog === 'publish-report' ? 'Publish service report' : dialog && modules[dialog] ? 'New ' + modules[dialog].singular : record?.title}</h2></div><button className="icon-button" aria-label="Close dialog" onClick={() => { setDialog(undefined); setSelected(undefined); setError('') }}><X size={22} /></button></div>
       {error && <div className="alert" role="alert">{error}</div>}
       {dialog === 'invitation' && <div className="form"><p>Share this one-time link with the intended recipient. It expires in 24 hours.</p><label>Invitation link<input readOnly value={invitation} onFocus={event => event.currentTarget.select()} /></label></div>}
-      {dialog === 'profile' && <div className="form"><p>{user.demo ? 'Synthetic demo workspace' : user.email} · {user.role}</p>{!user.demo && <form className="form" onSubmit={event => {
+      {dialog === 'profile' && <div className="form">{user.role === 'employee' && <a href="/field" className="button secondary">Offline assignments</a>}<p>{user.demo ? 'Synthetic demo workspace' : user.email} · {user.role}</p>{!user.demo && <form className="form" onSubmit={event => {
         event.preventDefault()
         const action = user.mfa ? 'mfa-disable' : totpSecret ? 'mfa-confirm' : 'mfa-start'
         void run({ action, ...formValues(event.currentTarget) }, result => setTotpSecret(typeof result.secret === 'string' ? result.secret : ''), action === 'mfa-start' ? '' : 'Authenticator settings saved.')

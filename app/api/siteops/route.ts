@@ -1,14 +1,17 @@
+import { recoveryEmailEnabled, sendRecoveryEmail } from '../../../lib/recovery-email'
 import { issueAccountLink, redeemAccountLink } from '../../../lib/account-links'
 import { checkoutEnabled, startCheckout } from '../../../lib/checkout'
 import { newTotpSecret, useSecondFactor, verifyTotp } from '../../../lib/totp'
+import type { FieldDownload } from '../../../lib/field-work'
 import { randomUUID } from 'node:crypto'
-import { NextRequest, NextResponse } from 'next/server'
+import { after, NextRequest, NextResponse } from 'next/server'
 import QRCode from 'qrcode'
 import sharp from 'sharp'
 import { actor, hash, matches, passwordHash, startSession } from '../../../lib/auth'
-import { add, audit, db, entries, transaction } from '../../../lib/db'
-import { accessible, adjustStock, create, generate, isManager, isSiteSupervisor, provision, publishReport, renewContract, Rejected, requireThat, reviseChecklist, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
+import { add, audit, db, entries, entry, transaction } from '../../../lib/db'
+import { accessible, adjustStock, assessTraining, create, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, renewContract, Rejected, requireThat, reviseChecklist, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
 
+import { qatarDate } from '../../../lib/catalog'
 import { subscription, trialLength } from '../../../lib/subscriptions'
 
 export const runtime = 'nodejs'
@@ -36,15 +39,16 @@ function csv(value: string) {
 
 export async function GET(req: NextRequest) {
   try {
-    const user = getActor(req)
     const query = req.nextUrl.searchParams
+    if (query.has('capabilities')) return json({ recoveryEmail: recoveryEmailEnabled() })
+    const user = getActor(req)
     const file = query.get('file')
     const qr = query.get('qr')
     if (file) {
       const stored = db.prepare('SELECT entry,media,content FROM files WHERE tenant=? AND id=?').get(user.tenant, file) as { entry: string; media: string; content: Uint8Array } | undefined
       requireThat(stored, 'File unavailable.', 404)
       accessible(user, stored.entry)
-      return new Response(new Uint8Array(stored.content), { headers: { 'Content-Type': stored.media, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } })
+      return new Response(new Uint8Array(stored.content), { headers: { 'Content-Type': stored.media, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', ...(stored.media === 'application/pdf' ? { 'Content-Disposition': 'attachment; filename="safety-document.pdf"' } : {}) } })
     }
     if (qr) {
       requireThat(isManager(user), 'Permission denied.', 403)
@@ -58,6 +62,22 @@ export async function GET(req: NextRequest) {
     }
     const all = entries(user.tenant)
     const rows = all.filter(row => visible(user, row))
+    if (query.has('field')) {
+      requireThat(user.role === 'employee', 'Field downloads are available to employees.', 403)
+      const today = qatarDate()
+      const horizon = new Date(Date.parse(today) + 7 * 86_400_000).toISOString().slice(0, 10)
+      const download: FieldDownload = {
+        account: user.id, expires: Date.now() + 48 * 3_600_000,
+        tasks: rows.filter(row => row.kind === 'work' && ['Open', 'In progress'].includes(row.status) && row.data.date <= horizon)
+          .sort((a, b) => (a.data.date < today ? 1 : 0) - (b.data.date < today ? 1 : 0) || a.data.date.localeCompare(b.data.date)).slice(0, 20)
+          .map(row => ({
+            id: row.id, title: row.title, site: entry(user.tenant, row.data.site)?.title ?? 'Location',
+            date: row.data.date, version: row.data.checklistVersion ?? '1', items: row.data.items,
+            before: !!row.data.before, after: !!row.data.after,
+          })),
+      }
+      return json(download)
+    }
     if (query.has('csv')) {
       requireThat(isManager(user), 'Permission denied.', 403)
       const values = [['Type', 'Title', 'Status', 'Created'], ...rows.filter(row => ['work','inspections','corrections','requests'].includes(row.kind)).map(row => [row.kind, row.title, row.status, row.created])]
@@ -99,30 +119,101 @@ async function boundedBody(req: NextRequest, limit: number) {
   return Buffer.concat(chunks, total)
 }
 
+async function normalizePhoto(file: unknown) {
+  requireThat(file instanceof File && file.size <= 3_000_000, 'Provide a JPEG or PNG of up to 3 MB.')
+  try {
+    const image = sharp(Buffer.from(await file.arrayBuffer()), { limitInputPixels: 20_000_000 })
+    const metadata = await image.metadata()
+    requireThat(metadata.format === 'jpeg' || metadata.format === 'png', 'Provide a JPEG or PNG.')
+    return await image.rotate().resize(1500, 1500, { fit: 'inside', withoutEnlargement: true }).flatten({ background: '#ffffff' }).jpeg({ quality: 82 }).toBuffer()
+  } catch { throw new Rejected('Provide a valid JPEG or PNG under 20 megapixels.') }
+}
+
+async function submitField(req: NextRequest, form: FormData) {
+  const account = form.get('account')
+  const operation = form.get('operation')
+  const id = form.get('id')
+  const version = form.get('version')
+  const input = form.get('answers')
+  requireThat(typeof operation === 'string' && /^[a-f0-9-]{36}$/.test(operation) && typeof id === 'string' && typeof input === 'string' && input.length <= 24_000, 'Invalid offline submission.')
+  const caller = getActor(req)
+  requireThat(caller.role === 'employee' && account === caller.id, 'Sign in as the employee who downloaded this work.', 403)
+  let answers: unknown
+  try { answers = JSON.parse(input) } catch { throw new Rejected('Invalid checklist responses.') }
+  const photos = await Promise.all((['before', 'after'] as const).map(async phase => {
+    const file = form.get(phase)
+    return { phase, bytes: file === null ? undefined : await normalizePhoto(file) }
+  }))
+  const user = getActor(req)
+  requireThat(user.id === caller.id && user.role === 'employee', 'Employee session unavailable.', 403)
+  transaction(() => {
+    const row = accessible(user, id)
+    requireThat(row.kind === 'work', 'Work order unavailable.', 404)
+    const prior = db.prepare('SELECT entry FROM field_submissions WHERE account=? AND operation=?').get(user.id, operation)
+    if (prior) {
+      requireThat(prior.entry === row.id, 'Submission already used.', 409)
+      return
+    }
+    requireThat(row.status !== 'Completed', 'This work order already has a completion.', 409)
+    requireThat((row.data.checklistVersion ?? '1') === version, 'The assignment checklist changed. Download it again.', 409)
+    for (const { phase, bytes } of photos) {
+      if (!bytes) continue
+      const fileId = randomUUID()
+      const previous = row.data[phase]
+      db.prepare('INSERT INTO files VALUES(?,?,?,?,?)').run(user.tenant, fileId, id, 'image/jpeg', bytes)
+      row.data[phase] = fileId
+      if (previous) db.prepare('DELETE FROM files WHERE tenant=? AND id=?').run(user.tenant, previous)
+    }
+    db.prepare('UPDATE entries SET data=? WHERE tenant=? AND id=?').run(JSON.stringify(row.data), user.tenant, id)
+    if (row.status === 'Open') transition(user, id, 'In progress', {})
+    transition(user, id, 'Completed', { answers })
+    db.prepare('INSERT INTO field_submissions VALUES(?,?,?,?,?)').run(user.id, operation, user.tenant, id, new Date().toISOString())
+    audit(user.tenant, user.id, 'work:field-submit', id)
+  })
+  return json({ ok: true })
+}
+
 export async function POST(req: NextRequest) {
   try {
     const origin = req.headers.get('origin')
     requireThat(origin && (new URL(origin).host === req.headers.get('host') || new URL(origin).host === req.headers.get('x-forwarded-host') || origin === process.env.SITEOPS_PUBLIC_URL?.replace(/\/$/, '')), 'Invalid request origin.', 403)
     const size = Number(req.headers.get('content-length') || 0)
-    requireThat(size <= 3_100_000, 'Upload is too large.', 413)
+    requireThat(size <= 4_100_000, 'Upload is too large.', 413)
     if (req.headers.get('content-type')?.startsWith('multipart/form-data')) {
       requireThat(getActor(req).role !== 'customer', 'Permission denied.', 403)
-      const bytes = await boundedBody(req, 3_100_000)
+      const bytes = await boundedBody(req, 4_100_000)
       let form: FormData
       try {
         form = await new Response(new Uint8Array(bytes), { headers: { 'Content-Type': req.headers.get('content-type')! } }).formData()
       } catch { throw new Rejected('Invalid upload.') }
+      if (form.get('action') === 'field-submit') return await submitField(req, form)
       const id = String(form.get('id') || '')
       const file = form.get('file')
+      if (form.get('action') === 'safety-attachment') {
+        const user = getActor(req)
+        requireThat(isManager(user), 'Permission denied.', 403)
+        requireThat(file instanceof File && file.size <= 3_000_000, 'Choose a PDF up to 3 MB.')
+        const bytes = Buffer.from(await file.arrayBuffer())
+        requireThat(bytes.subarray(0, 5).toString('ascii') === '%PDF-', 'Choose a valid PDF attachment.')
+        transaction(() => {
+          const current = getActor(req)
+          requireThat(current.id === user.id && isManager(current), 'Permission denied.', 403)
+          const row = accessible(current, id)
+          requireThat(row.kind === 'safety-documents' && row.status === 'Draft', 'A PDF can only be changed on a draft safety document.')
+          const fileId = randomUUID()
+          const previous = row.data.attachment
+          row.data.attachment = fileId
+          row.data.preparedBy = current.id
+          db.prepare('INSERT INTO files VALUES(?,?,?,?,?)').run(current.tenant, fileId, id, 'application/pdf', bytes)
+          db.prepare('UPDATE entries SET data=? WHERE tenant=? AND id=?').run(JSON.stringify(row.data), current.tenant, id)
+          if (previous) db.prepare('DELETE FROM files WHERE tenant=? AND id=?').run(current.tenant, previous)
+          audit(current.tenant, current.id, 'safety:attachment', id)
+        })
+        return json({ ok: true })
+      }
       const phase = String(form.get('phase'))
       requireThat(file instanceof File && file.size <= 3_000_000 && ['before','after'].includes(phase), 'Provide a JPEG or PNG of up to 3 MB.')
-      let normalized: Buffer
-      try {
-        const image = sharp(Buffer.from(await file.arrayBuffer()), { limitInputPixels: 20_000_000 })
-        const metadata = await image.metadata()
-        requireThat(metadata.format === 'jpeg' || metadata.format === 'png', 'Provide a JPEG or PNG.')
-        normalized = await image.rotate().resize(1500, 1500, { fit: 'inside', withoutEnlargement: true }).flatten({ background: '#ffffff' }).jpeg({ quality: 82 }).toBuffer()
-      } catch { throw new Rejected('Provide a valid JPEG or PNG under 20 megapixels.') }
+      const normalized = await normalizePhoto(file)
       const user = getActor(req)
       requireThat(!isSiteSupervisor(user), 'Permission denied.', 403)
       transaction(() => {
@@ -144,7 +235,7 @@ export async function POST(req: NextRequest) {
     try { body = JSON.parse(raw) } catch { throw new Rejected('Invalid JSON.') }
     requireThat(body && typeof body === 'object' && !Array.isArray(body), 'Invalid request.')
     const action = body.action
-    if (action === 'login' || action === 'register' || action === 'demo' || action === 'redeem-link') {
+    if (action === 'login' || action === 'register' || action === 'demo' || (action === 'redeem-link' || action === 'request-reset')) {
       const source = req.headers.get('x-real-ip') || req.headers.get('x-forwarded-for')?.split(',')[0] || 'local'
       const key = hash(String(action) + ':' + source.slice(0, 128))
       const now = Date.now()
@@ -162,6 +253,10 @@ export async function POST(req: NextRequest) {
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
       const password = typeof body.password === 'string' ? body.password : ''
       requireThat(email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && password.length <= 128, 'Enter a valid email and password.')
+      if (action === 'request-reset') {
+        if (recoveryEmailEnabled()) after(() => sendRecoveryEmail(email))
+        return json({ ok: true })
+      }
       if (action === 'login') {
         const account = db.prepare('SELECT id,password FROM accounts WHERE email=? AND active=1').get(email) as { id: string; password: string } | undefined
         const valid = matches(password, account?.password || undefined)
@@ -198,13 +293,18 @@ export async function POST(req: NextRequest) {
     const result = transaction(() => {
       switch (action) {
         case 'create': return { id: create(user, String(body.module), body) }
-        case 'status': transition(user, id, body.status, body); break
+        case 'status':
+          requireThat(body.account === undefined || body.account === user.id, 'Sign in with the account that started this work.', 403)
+          transition(user, id, body.status, body)
+          break
         case 'generate': return { count: generate(user) }
         case 'renew-contract': return { id: renewContract(user, id, body) }
         case 'revise-checklist': return { id: reviseChecklist(user, id, body.items) }
         case 'publish-report': return { id: publishReport(user, body) }
         case 'read-notifications': db.prepare('UPDATE notifications SET read=1 WHERE account=? AND read=0').run(user.id); break;
         case 'transfer-stock': transferStock(user, id, body.destination, body.quantity, body.reason); break;
+        case 'purchase-receipt': return { id: recordReceipt(user, id, body) }
+        case 'assess-training': assessTraining(user, id, body); break
         case 'stock': adjustStock(user, id, body.amount, body.reason); break
         case 'qr': rotateQr(user, id); break
         case 'invite': {

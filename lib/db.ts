@@ -59,6 +59,11 @@ db.exec(`
     PRIMARY KEY(account,event_key)
   );
   CREATE INDEX IF NOT EXISTS notifications_inbox ON notifications(account,created DESC);
+  CREATE TABLE IF NOT EXISTS field_submissions(
+    account TEXT NOT NULL REFERENCES accounts(id), operation TEXT NOT NULL, tenant TEXT NOT NULL,
+    entry TEXT NOT NULL, submitted TEXT NOT NULL, PRIMARY KEY(account,operation),
+    FOREIGN KEY(tenant,entry) REFERENCES entries(tenant,id)
+  );
   CREATE TABLE IF NOT EXISTS occurrences(
     tenant TEXT NOT NULL, schedule TEXT NOT NULL, date TEXT NOT NULL,
     PRIMARY KEY(tenant,schedule,date), FOREIGN KEY(tenant,schedule) REFERENCES entries(tenant,id)

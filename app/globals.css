@@ -22,3 +22,8 @@
 .operator-form{padding:18px;margin-block:12px}
 .operator-form h2{margin-block-end:15px;font-size:17px}
 @media(max-width:740px){.topbar>div{gap:5px}.topbar>div:first-child>span,.topbar>div:first-child>b{display:none}.topbar .profile-button{padding:3px}.locale-button{padding-inline:7px}}
+.field-main{max-width:880px}
+.field-main .operator-form>p{color:var(--muted);margin-block-end:16px}
+.field-tasks{display:grid;gap:10px}
+.field-task{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid var(--line);padding:12px 0}
+.field-task p{margin-block:5px 0;color:var(--muted);font-size:13px}

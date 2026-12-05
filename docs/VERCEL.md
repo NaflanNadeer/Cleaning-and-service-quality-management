@@ -23,3 +23,5 @@ Vercel checks for a configured persistent backend at build time. If you want a s
 Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` on the persistent backend only. Register `/api/payment-webhook` at the public Vercel origin for `checkout.session.completed` and `checkout.session.expired`. Use the webhook signing secret for that endpoint. Begin with Stripe test mode and a test invoice. Verify that QAR payments are supported by your activated merchant account before switching to live keys.
 
 Owners open invoice checkout from workspace settings. A browser redirect never marks an invoice paid. Only a verified webhook with a matching invoice, checkout, amount and currency updates settlement. Platform staff can also reconcile payments received outside Stripe when an invoice has no active checkout. A checkout with an unconfirmed provider outcome remains locked until reconciliation.
+
+Field submissions send checklist responses and up to 4 MB total photo data in one request. If your backend gateway applies its own upload limit, allow 4.1 MB for these authenticated requests.

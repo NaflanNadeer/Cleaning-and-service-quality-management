@@ -71,3 +71,11 @@ npm run platform-operator -- grant operator@example.com
 The operator account must have an authenticator enabled. Open `/platform` after signing into that account. The console supports plan changes, monthly invoice records, and manual reconciliation of payments received elsewhere.
 
 The Arabic toggle covers sign-in, workspace navigation, dashboards, and selected report screens. Checklist templates support checkbox, text, numeric, choice and required photo fields. Weighted inspection templates can require a different manager to reinspect failed work before a correction is verified.
+
+### Field work offline
+
+Employees can open **Offline assignments** from their account profile while connected. Download the current tasks and choose a separate passphrase. The browser keeps assignments and pending photos encrypted. Downloaded tasks can be opened for 48 hours. After reconnecting, use **Sync submissions** while signed in as the same employee. SiteOps verifies the assignment and checklist version, and saves evidence and checklist completion as one operation.
+
+### Recovery email
+
+Set `SITEOPS_SMTP_URL` and `SITEOPS_SMTP_FROM` on the persistent backend and configure `SITEOPS_PUBLIC_URL` as the canonical HTTPS frontend. SMTP transport requires TLS. Once configured, **Forgot password?** appears during sign-in. Test delivery using your provider’s test environment. Operator-issued recovery links remain available.
