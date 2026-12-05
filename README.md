@@ -91,3 +91,11 @@ Business workspaces can use **Operations intelligence** with database-generated 
 SMTP settings also enable opt-in operational email alerts from the worker. Recipients can choose quiet hours. Email alerts contain a link to SiteOps, and detailed event text stays in the app.
 
 Use `npm run restore-check -- /path/to/backup.sqlite` to check a database backup in an isolated temporary directory before a recovery drill.
+
+### Delegated access and scheduled follow-up
+
+Workspace owners can invite supervisors to up to 20 active locations in their company. Each grant covers the selected location and its active descendants. Inventory managers handle stock, purchasing, and assets. Finance officers can review contract figures and record costs. Quality officers can manage inspections and corrections. Auditors get read-only access to operational evidence and the audit activity feed. Verify access with each role before using it in production.
+
+Contracts can use elapsed time or Qatar working hours. Configure an opening time, closing time, and ISO workdays (Monday is 1 and Sunday is 7). Active calendar closures for the location, its parent locations, or the whole company pause a working-hours deadline. You can also set a separate elapsed-time escalation to workspace owners.
+
+Approved safety documents can be revised without interrupting access to the current version. A second manager approves the draft and SiteOps archives the previous version. The scheduler assigns a renewal within 14 days of expiry for completed training records with a renewal interval and an active employee.

@@ -6,13 +6,14 @@ import { issueAccountLink, redeemAccountLink } from '../../../lib/account-links'
 import { checkoutEnabled, startCheckout } from '../../../lib/checkout'
 import { newTotpSecret, useSecondFactor, verifyTotp } from '../../../lib/totp'
 import type { FieldDownload } from '../../../lib/field-work'
+import { workspaceRole } from '../../../lib/roles'
 import { randomUUID } from 'node:crypto'
 import { after, NextRequest, NextResponse } from 'next/server'
 import QRCode from 'qrcode'
 import sharp from 'sharp'
 import { actor, hash, matches, passwordHash, startSession } from '../../../lib/auth'
 import { audit, db, entries, entry, transaction } from '../../../lib/db'
-import { accessible, adjustStock, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, renewContract, Rejected, requireThat, reviseChecklist, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
+import { accessible, adjustStock, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
 
 import { qatarDate } from '../../../lib/catalog'
 import { subscription } from '../../../lib/subscriptions'
@@ -66,6 +67,7 @@ export async function GET(req: NextRequest) {
       const stored = db.prepare('SELECT entry,media,content FROM files WHERE tenant=? AND id=?').get(user.tenant, file) as { entry: string; media: string; content: Uint8Array } | undefined
       requireThat(stored, 'File unavailable.', 404)
       accessible(user, stored.entry)
+      requireThat(workspaceRole(user) !== 'finance-officer', 'File unavailable.', 404)
       return new Response(new Uint8Array(stored.content), { headers: { 'Content-Type': stored.media, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', ...(stored.media === 'application/pdf' ? { 'Content-Disposition': 'attachment; filename="safety-document.pdf"' } : {}) } })
     }
     if (qr) {
@@ -105,26 +107,29 @@ export async function GET(req: NextRequest) {
     const scopedSite = location ? rows.find(row => row.kind === 'sites' && row.data.qr === location && row.status === 'Active')?.id : undefined
     if (location) requireThat(scopedSite, 'This location QR is unavailable to your account.', 404)
     const accounts = user.role === 'owner' ? db.prepare(`
-      SELECT a.id,COALESCE(root.email,a.email) AS email,CASE WHEN a.role='manager' AND a.scope<>'' THEN 'supervisor' ELSE a.role END AS role,
+      SELECT a.id,COALESCE(root.email,a.email) AS email,a.role,a.scope,
       a.active,CASE WHEN (l.account IS NULL AND a.password='') OR l.accepted=0 THEN 1 ELSE 0 END AS pending
       FROM accounts a LEFT JOIN workspace_links l ON l.account=a.id LEFT JOIN accounts root ON root.id=l.identity
       WHERE a.tenant=? AND a.id<>? ORDER BY 2
-    `).all(user.tenant, user.id) : []
-    const events = isManager(user) ? db.prepare('SELECT action,entry,at FROM audit WHERE tenant=? ORDER BY id DESC LIMIT 15').all(user.tenant) : []
+    `).all(user.tenant, user.id).map(({ scope, ...account }) => ({ ...account, role: workspaceRole({ scope: String(scope), role: String(account.role) }) })) : []
+    const events = isManager(user) || workspaceRole(user) === 'auditor' ? db.prepare('SELECT action,entry,at FROM audit WHERE tenant=? ORDER BY id DESC LIMIT 15').all(user.tenant) : []
     const identity = identityFor(user.id)
     return json({
-      workspaces: memberships(identity).map(item => ({ id: item.id, name: item.name, role: item.role === 'manager' && item.scope ? 'supervisor' : item.role })),
-      user: { id: user.id, mfa: !!db.prepare('SELECT 1 FROM second_factors WHERE account=? AND enabled=1').get(identity), name: user.name, role: isSiteSupervisor(user) ? 'supervisor' : user.role, email: user.demo ? '' : user.email, demo: !!user.demo },
+      workspaces: memberships(identity).map(item => ({ id: item.id, name: item.name, role: workspaceRole(item) })),
+      user: { id: user.id, mfa: !!db.prepare('SELECT 1 FROM second_factors WHERE account=? AND enabled=1').get(identity), name: user.name, role: workspaceRole(user), email: user.demo ? '' : user.email, demo: !!user.demo },
       entries: rows.map(row => {
         const { qr: locationToken, ...data } = row.data
         if (user.role === 'customer' && row.kind === 'requests') {
           return { ...row, data: { site: data.site, priority: data.priority, details: data.details, ...(data.resolution ? { resolution: data.resolution } : {}) } }
         }
-        if (isSiteSupervisor(user) && row.kind === 'workforce') return { ...row, data: { team: data.team, site: data.site } }
+        if (!isManager(user) && row.kind === 'workforce') return { ...row, data: { team: data.team, site: data.site } }
+        if (workspaceRole(user) === 'finance-officer' && row.kind === 'work') {
+          return { ...row, data: { site: data.site, date: data.date, ...(data.completedAt ? { completedAt: data.completedAt } : {}) } }
+        }
         return { ...row, data: locationToken && isManager(user) ? { ...data, hasQr: 'true' } : data }
       }),
       accounts, events, scopedSite, notificationSettings: user.demo ? undefined : deliverySettings(user.id), aiPolish: isManager(user) && !!process.env.SITEOPS_OPENAI_KEY && !user.demo,
-      billing: user.role === 'owner' && !user.demo ? { checkout: checkoutEnabled(), invoices: db.prepare('SELECT id,plan,amount_minor AS amount,period,paid,reference FROM invoices WHERE tenant=? ORDER BY period DESC LIMIT 100').all(user.tenant) } : undefined, notifications: db.prepare('SELECT event_key AS id,message,created,read FROM notifications WHERE account=? ORDER BY created DESC LIMIT 40').all(user.id), subscription: isManager(user) ? subscription(user.tenant, user.demo) : undefined,
+      billing: (user.role === 'owner' || workspaceRole(user) === 'finance-officer') && !user.demo ? { checkout: user.role === 'owner' && checkoutEnabled(), invoices: db.prepare('SELECT id,plan,amount_minor AS amount,period,paid,reference FROM invoices WHERE tenant=? ORDER BY period DESC LIMIT 100').all(user.tenant) } : undefined, notifications: db.prepare('SELECT event_key AS id,message,created,read FROM notifications WHERE account=? ORDER BY created DESC LIMIT 40').all(user.id), subscription: isManager(user) ? subscription(user.tenant, user.demo) : undefined,
     })
   } catch (error) { return errorResponse(error) }
 }
@@ -245,7 +250,7 @@ export async function POST(req: NextRequest) {
       requireThat(file instanceof File && file.size <= 3_000_000 && ['before','after'].includes(phase), 'Provide a JPEG or PNG of up to 3 MB.')
       const normalized = await normalizePhoto(file)
       const user = getActor(req)
-      requireThat(!isSiteSupervisor(user), 'Permission denied.', 403)
+      requireThat(isManager(user) || user.role === 'employee', 'Permission denied.', 403)
       transaction(() => {
         const row = accessible(user, id)
         requireThat(row.kind === 'work' && row.status !== 'Completed', 'This work order cannot accept evidence.')
@@ -342,6 +347,7 @@ export async function POST(req: NextRequest) {
         case 'sla-exception': exceptSla(user, id, body.reason); break
         case 'generate': return { count: generate(user) }
         case 'renew-contract': return { id: renewContract(user, id, body) }
+        case 'revise-safety': return { id: reviseSafetyDocument(user, id, body) }
         case 'revise-checklist': return { id: reviseChecklist(user, id, body.items) }
         case 'publish-report': return { id: publishReport(user, body) }
         case 'notification-settings':

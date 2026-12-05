@@ -1,0 +1,24 @@
+export const inventoryKinds = ['inventory', 'suppliers', 'purchase-orders', 'purchase-receipts', 'stock-movement', 'assets', 'maintenance']
+const qualityKinds = ['work', 'sites', 'workforce', 'inspection-templates', 'inspections', 'corrections', 'requests', 'safety-documents']
+const financeKinds = ['sites', 'contracts', 'costs', 'work']
+const auditorKinds = ['sites', 'work', 'inspections', 'corrections', 'service-reports', 'safety-documents']
+
+export const delegatedRoles = {
+  'inventory-manager': { label: 'Inventory manager', readable: ['sites', ...inventoryKinds], writable: ['inventory', 'suppliers', 'purchase-orders', 'assets', 'maintenance'], statuses: ['suppliers', 'assets', 'purchase-orders'], pages: ['overview', 'sites', ...inventoryKinds] },
+  'finance-officer': { label: 'Finance officer', readable: financeKinds, writable: ['costs'], statuses: [], pages: ['overview', 'contracts', 'costs', 'reports', 'settings'] },
+  'quality-officer': { label: 'Quality assurance officer', readable: qualityKinds, writable: ['inspection-templates', 'inspections', 'corrections'], statuses: ['inspection-templates', 'corrections'], pages: ['overview', ...qualityKinds] },
+  auditor: { label: 'Auditor', readable: auditorKinds, writable: [], statuses: [], pages: ['overview', ...auditorKinds] },
+} satisfies Record<string, { label: string; readable: string[]; writable: string[]; statuses: string[]; pages: string[] }>
+
+export type DelegatedRole = keyof typeof delegatedRoles
+export function isDelegatedRole(role: unknown): role is DelegatedRole {
+  return typeof role === 'string' && Object.hasOwn(delegatedRoles, role)
+}
+export function workspaceRole(account: { role: string; scope: string }) {
+  if (account.role !== 'manager' || !account.scope) return account.role
+  if (account.scope.startsWith('role:')) return account.scope.slice(5)
+  return 'supervisor'
+}
+export function rolePermissions(role: string) {
+  return isDelegatedRole(role) ? delegatedRoles[role] : undefined
+}
