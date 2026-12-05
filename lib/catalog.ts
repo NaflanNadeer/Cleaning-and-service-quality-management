@@ -53,12 +53,3 @@ export function inspectionCriteria(raw: string) {
     return { title, weight: /^\d{1,4}$/.test(weight) ? Number(weight) : 0, level: extra.length ? '' : level.toLowerCase() }
   })
 }
-
-export function checklistFields(items: string) {
-  return items.split('\n').map(line => {
-    const match = /^(check|text|number|choice|before|after)\s*\|\s*(.*)$/i.exec(line)
-    if (!match) return { type: 'check', title: line, options: [] }
-    const [title, ...options] = match[2].split('|').map(part => part.trim())
-    return { type: match[1].toLowerCase(), title, options }
-  })
-}

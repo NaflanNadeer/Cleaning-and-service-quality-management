@@ -48,6 +48,18 @@ export async function GET(req: NextRequest) {
     const query = req.nextUrl.searchParams
     if (query.has('capabilities')) return json({ recoveryEmail: recoveryEmailEnabled() })
     const user = getActor(req)
+    const reportId = query.get('report-pdf')
+    if (reportId) {
+      const report = accessible(user, reportId)
+      requireThat(report.kind === 'service-reports' && report.status === 'Published', 'Report unavailable.', 404)
+      const { serviceReportPdf } = await import('../../../lib/report-pdf')
+      const language = query.get('language') === 'ar' ? 'ar' : 'en'
+      const document = await serviceReportPdf(report, report.data.publisher ?? user.name, language)
+      return new Response(new Uint8Array(document), { headers: {
+        'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="siteops-service-report.pdf"',
+        'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+      } })
+    }
     const file = query.get('file')
     const qr = query.get('qr')
     if (file) {

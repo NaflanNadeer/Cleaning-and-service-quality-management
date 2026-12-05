@@ -1,3 +1,4 @@
+import type { ChecklistAnswer } from './checklists'
 export type FieldTask = {
   id: string
   title: string
@@ -13,7 +14,7 @@ export type FieldDraft = {
   operation: string
   id: string
   version: string
-  answers: (boolean | string)[]
+  answers: ChecklistAnswer[]
   photos: Partial<Record<'before' | 'after', { type: string; base64: string }>>
 }
 export type FieldData = FieldDownload & { drafts: FieldDraft[] }

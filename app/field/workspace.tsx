@@ -2,7 +2,8 @@
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowLeft, CloudUpload, Download, LockKeyhole, RefreshCw } from 'lucide-react'
-import { checklistFields } from '../../lib/catalog'
+import ChecklistInputs from '../checklist-inputs'
+import { checklistAnswers, checklistFields } from '../../lib/checklists'
 import { createVault, deleteVault, hasVault, saveVault, unlockVault, type FieldVault } from '../../lib/field-vault'
 import { fieldForm, type FieldDownload, type FieldDraft, type FieldTask } from '../../lib/field-work'
 
@@ -70,10 +71,7 @@ export default function FieldWorkspace() {
       if (unlocked.data.drafts.length >= 8) throw new Error('Sync existing submissions before saving more.')
       const draft: FieldDraft = {
         operation: crypto.randomUUID(), id: order.id, version: order.version, photos: {},
-        answers: checklistFields(order.items).map((field, index) => {
-          const value = form.get('answer-' + index)
-          return ['check', 'before', 'after'].includes(field.type) ? value === 'on' : String(value ?? '')
-        }),
+        answers: checklistAnswers(checklistFields(order.items), form),
       }
       let combined = 0
       for (const phase of ['before', 'after'] as const) {
@@ -83,11 +81,11 @@ export default function FieldWorkspace() {
         if (combined > 4_000_000) throw new Error('The two photos must total no more than 4 MB.')
         draft.photos[phase] = await encodePhoto(file)
       }
-      for (const field of checklistFields(order.items)) {
-        if (field.type === 'before' || field.type === 'after') {
-          if (!order[field.type] && !draft.photos[field.type]) throw new Error('Attach the required ' + field.type + ' photo.')
+      checklistFields(order.items).forEach((field, index) => {
+        if (draft.answers[index] !== null && (field.type === 'before' || field.type === 'after') && !order[field.type] && !draft.photos[field.type]) {
+          throw new Error('Attach the required ' + field.type + ' photo.')
         }
-      }
+      })
       setVault(await saveVault({ ...unlocked, data: { ...unlocked.data, drafts: [...unlocked.data.drafts, draft] } }))
       setTask(undefined)
       setNotice('Completion saved on this browser. Sync it when connected.')
@@ -136,11 +134,7 @@ export default function FieldWorkspace() {
       })}</div>}
     </section>}
     {task && vault && <section className="panel operator-form"><h2>{task.title}</h2><form key={task.id} className="form" onSubmit={event => saveDraft(event, task, vault)}>
-      {checklistFields(task.items).map((field, index) => {
-        const name = 'answer-' + index
-        if (['check', 'before', 'after'].includes(field.type)) return <label className="check-label" key={name}><input type="checkbox" name={name} required />{field.title}</label>
-        return <label key={name}>{field.title}{field.type === 'choice' ? <select required name={name} defaultValue=""><option value="">Choose an option</option>{field.options.map(option => <option key={option}>{option}</option>)}</select> : <input name={name} type={field.type === 'number' ? 'number' : 'text'} step={field.type === 'number' ? 'any' : undefined} maxLength={300} required />}</label>
-      })}
+      <ChecklistInputs fields={checklistFields(task.items)} />
       <label>Before photo<input name="before" type="file" accept="image/jpeg,image/png" /></label><label>After photo<input name="after" type="file" accept="image/jpeg,image/png" /></label>
       <button className="button primary" disabled={busy}>Save completion</button></form></section>}
     {saved && <button className="button secondary" disabled={busy} onClick={() => {

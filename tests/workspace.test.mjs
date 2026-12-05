@@ -152,6 +152,15 @@ test('two tenants, employee evidence, inspection, customer requests and account 
   assert.deepEqual(new Set(customerEntries.map(row => row.kind)), new Set(['sites', 'requests', 'service-reports']))
   assert.equal(customerEntries.find(row => row.id === request).data.resolution, 'Service scheduled')
   const report = customerEntries.find(row => row.kind === 'service-reports')
+  for (const language of ['en', 'ar']) {
+    const download = await customerUser.get('?report-pdf=' + report.id + '&language=' + language)
+    assert.equal(download.status, 200)
+    assert.equal(download.headers.get('content-type'), 'application/pdf')
+    assert.match(download.headers.get('content-disposition'), /attachment/)
+    assert.equal(Buffer.from(await download.arrayBuffer()).subarray(0, 5).toString(), '%PDF-')
+  }
+  assert.equal((await other.get('?report-pdf=' + report.id)).status, 404)
+
   assert.equal(report.data.completed, '1')
   assert.equal(report.data.average, '98%')
   const inbox = (await (await customerUser.get()).json()).notifications
@@ -355,7 +364,7 @@ test('employee can reopen an encrypted field download offline and sync private p
   const customer = await create('customers', { title: 'Field customer', contact: 'Test contact', email: 'field-contact@example.test' })
   const site = await create('sites', { title: 'Field location', customer, kind: 'Site' })
   const employee = await create('workforce', { title: 'Assigned employee', email, team: 'Cleaning', site })
-  const checklist = await create('checklists', { title: 'Field checklist', items: 'Clean floor\nbefore | Confirm before photo\nafter | Confirm after photo' })
+  const checklist = await create('checklists', { title: 'Field checklist', items: 'Clean floor\nbefore | Confirm before photo\nafter | Confirm after photo\nchoice | Issue found | Yes | No\nwhen | 4 | Yes | text | Describe the issue' })
   const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
   const id = await create('work', { title: 'Offline floor service', site, employee, checklist, date })
   await owner.send({ action: 'provision', role: 'employee', scope: employee, email, password })
@@ -385,6 +394,9 @@ test('employee can reopen an encrypted field download offline and sync private p
     await page.getByRole('button', { name: 'Unlock', exact: true }).click()
     await page.getByRole('button', { name: 'Open checklist' }).click()
     for (const checklist of await page.getByRole('checkbox').all()) await checklist.check()
+    assert.equal(await page.getByLabel('Describe the issue').count(), 0)
+    await page.getByLabel('Issue found').selectOption('Yes')
+    await page.getByLabel('Describe the issue').fill('Drain required additional cleaning.')
     await page.getByLabel('Before photo', { exact: true }).setInputFiles({ name: 'before.png', mimeType: 'image/png', buffer: photo })
     await page.getByLabel('After photo', { exact: true }).setInputFiles({ name: 'after.png', mimeType: 'image/png', buffer: photo })
     await page.getByRole('button', { name: 'Save completion' }).click()
@@ -396,6 +408,7 @@ test('employee can reopen an encrypted field download offline and sync private p
     const record = (await (await owner.get()).json()).entries.find(row => row.id === id)
     assert.equal(record.status, 'Completed')
     assert.ok(record.data.before && record.data.after)
+    assert.equal(JSON.parse(record.data.answers)[4], 'Drain required additional cleaning.')
     assert.equal((await owner.get('?file=' + record.data.after)).status, 200)
     assert.equal((await fetch(base + '/api/siteops?file=' + record.data.after)).status, 401)
   } finally { await browser.close() }
@@ -541,4 +554,23 @@ test('Vercel scheduler requires its secret and can run scheduled jobs', { skip: 
   const response = await fetch(base + '/api/cron', { headers: { Authorization: 'Bearer test-cron-secret' } })
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), { ok: true })
+})
+
+
+test('conditional checklist submissions reject answers for hidden fields', async () => {
+  const owner = client()
+  await owner.send({ action: 'register', name: 'Conditional workflow', email: 'conditional-owner@example.test', password: 'synthetic-conditional-password' })
+  const create = async (module, fields) => (await owner.send({ action: 'create', module, ...fields })).id
+  const candidate = { title: 'Invalid template', items: 'when | 2 | Yes | text | Notes\nchoice | Issues | Yes | No' }
+  await owner.send({ action: 'create', module: 'checklists', ...candidate }, 400)
+  const customer = await create('customers', { title: 'Conditional customer', contact: 'Example', email: 'conditional-contact@example.test' })
+  const site = await create('sites', { title: 'Conditional site', customer, kind: 'Site' })
+  const employee = await create('workforce', { title: 'Conditional worker', email: 'conditional-worker@example.test', team: 'Cleaning', site })
+  const checklist = await create('checklists', { title: 'Conditional checklist', items: 'choice | Issues | Yes | No\nwhen | 1 | Yes | text | Notes' })
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const id = await create('work', { title: 'Conditional example', site, employee, checklist, date })
+  await owner.send({ action: 'status', id, status: 'In progress' })
+  await owner.send({ action: 'status', id, status: 'Completed', answers: ['No', 'Hidden response'] }, 400)
+  await owner.send({ action: 'status', id, status: 'Completed', answers: ['Yes', null] }, 400)
+  await owner.send({ action: 'status', id, status: 'Completed', answers: ['No', null] })
 })

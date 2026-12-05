@@ -14,8 +14,9 @@ if (backend) {
 
 const config: NextConfig = {
   poweredByHeader: false,
-  serverExternalPackages: ['pg', 'synckit'],
+  serverExternalPackages: ['pg', 'synckit', 'pdfkit'],
   outputFileTracingIncludes: {
+    '/api/siteops': ['./assets/fonts/DejaVuSans.ttf'],
     '/api/**/*': ['./lib/postgres-worker.cjs', './node_modules/pg/**/*', './node_modules/synckit/**/*'],
   },
   async rewrites() {

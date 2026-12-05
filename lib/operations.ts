@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { add, audit, db, entries, entry, transaction, update } from './db'
-import { checklistFields, inspectionCriteria, modules, qatarDate, type Entry } from './catalog'
+import { checklistFields, checklistVisibility, validChecklistField } from './checklists'
+import { inspectionCriteria, modules, qatarDate, type Entry } from './catalog'
 import { contractMetrics } from './contract-metrics'
 import { notify } from './notifications'
 import { subscription } from './subscriptions'
@@ -258,7 +259,12 @@ export function transition(user: Actor, id: string, target: unknown, input: Reco
     const fields = checklistFields(row.data.items)
     const answers = input.answers
     requireThat(Array.isArray(answers) && answers.length === fields.length, 'Complete every checklist item before submitting work.')
+    const visibleFields = checklistVisibility(fields, answers)
     fields.forEach((field, index) => {
+      if (!visibleFields[index]) {
+        requireThat(answers[index] === null, 'Only answer checklist fields that apply to this work.')
+        return
+      }
       const answer: unknown = answers[index]
       if (field.type === 'check') requireThat(answer === true, 'Confirm every checklist item before completing work.')
       else if (field.type === 'before' || field.type === 'after') requireThat(answer === true && row.data[field.type], 'Upload the required photo evidence.')
@@ -426,7 +432,7 @@ export function publishReport(user: Actor, input: Record<string, unknown>) {
   const scores = inspections.map(row => Number(row.data.score))
   const average = scores.length ? Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length) + '%' : '—'
   const id = add(user.tenant, 'service-reports', location.title + ' · Service summary', 'Published', {
-    site, customer: location.data.customer, location: location.title, start, end,
+    site, customer: location.data.customer, location: location.title, publisher: user.name, start, end,
     scheduled: String(work.length), completed: String(work.filter(row => row.status === 'Completed').length),
     average, inspections: String(inspections.length),
   })
@@ -472,7 +478,7 @@ export function notifyUpcomingAndOverdue(user: Actor) {
 function checklistItems(raw: string) {
   const items = raw.split('\n').map(item => item.trim()).filter(Boolean)
   requireThat(raw.length <= 4000 && items.length >= 1 && items.length <= 60, 'Enter 1 to 60 checklist items in up to 4,000 characters.')
-  requireThat(checklistFields(items.join('\n')).every(field => field.title && (field.type !== 'choice' || (field.options.length >= 2 && field.options.length <= 10 && field.options.every(Boolean) && new Set(field.options).size === field.options.length))), 'Each checklist field must have a title. Choice fields need 2 to 10 unique options.')
+  requireThat(checklistFields(items.join('\n')).every(validChecklistField), 'Enter a title for every field, 2 to 10 distinct options for each choice, and only branch on an earlier choice option.')
   return items.join('\n')
 }
 export function reviseChecklist(user: Actor, id: string, items: unknown) {

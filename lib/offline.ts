@@ -1,4 +1,5 @@
-type PendingCompletion = { key: string; account: string; id: string; answers: (boolean | string)[]; created: number }
+import type { ChecklistAnswer } from './checklists'
+type PendingCompletion = { key: string; account: string; id: string; answers: ChecklistAnswer[]; created: number }
 const day = 86_400_000
 
 function openQueue(): Promise<IDBDatabase> {
@@ -24,7 +25,7 @@ async function query<T>(mode: IDBTransactionMode, operation: (store: IDBObjectSt
     db.close()
   }
 }
-export async function queueCompletion(account: string, id: string, answers: (boolean | string)[]) {
+export async function queueCompletion(account: string, id: string, answers: ChecklistAnswer[]) {
   const record: PendingCompletion = { key: account + ':' + id, account, id, answers, created: Date.now() }
   await query('readwrite', store => store.put(record))
 }

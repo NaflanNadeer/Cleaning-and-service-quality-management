@@ -49,7 +49,7 @@ const arabic: Record<string, string> = {
   'Published service summaries for customer locations.': 'ملخصات الخدمة المنشورة لمواقع العملاء.',
   'No published reports': 'لا توجد تقارير منشورة', Location: 'الموقع', Period: 'الفترة',
   'Work completed': 'الأعمال المكتملة', 'Publish report': 'نشر التقرير', 'Print report': 'طباعة التقرير',
-  'Download service CSV': 'تنزيل ملف الخدمات', 'Contract values and costs': 'قيم العقود وتكاليفها',
+  Download: 'تنزيل', 'Download service CSV': 'تنزيل ملف الخدمات', 'Contract values and costs': 'قيم العقود وتكاليفها',
   'Monthly value': 'القيمة الشهرية', 'Recorded costs': 'التكاليف المسجلة', Renewal: 'التجديد', Contract: 'العقد',
   "Purchase orders": "أوامر الشراء",
   "Purchase receipts": "إيصالات الشراء",
