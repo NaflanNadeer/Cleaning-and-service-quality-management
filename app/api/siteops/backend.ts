@@ -13,7 +13,7 @@ import QRCode from 'qrcode'
 import sharp from 'sharp'
 import { actor, hash, matches, passwordHash, startSession } from '../../../lib/auth'
 import { audit, db, entries, entry, transaction } from '../../../lib/db'
-import { accessible, adjustStock, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordSupplierInvoice, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
+import { accessible, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
 
 import { qatarDate } from '../../../lib/catalog'
 import { subscription } from '../../../lib/subscriptions'
@@ -346,6 +346,8 @@ export async function POST(req: NextRequest) {
           break
         case 'sla-exception': exceptSla(user, id, body.reason); break
         case 'generate': return { count: generate(user) }
+        case 'amend-contract': return { id: amendContract(user, id, body) }
+        case 'assign-training-batch': return { count: assignTrainingBatch(user, body) }
         case 'renew-contract': return { id: renewContract(user, id, body) }
         case 'revise-safety': return { id: reviseSafetyDocument(user, id, body) }
         case 'revise-checklist': return { id: reviseChecklist(user, id, body.items) }
@@ -358,6 +360,7 @@ export async function POST(req: NextRequest) {
         case 'supplier-invoice': return { id: recordSupplierInvoice(user, id, body) }
         case 'supplier-invoice-paid': markSupplierInvoicePaid(user, id, body.reference); break
         case 'assign-work': assignWork(user, id, body.employee); break
+        case 'purchase-return': return { id: recordPurchaseReturn(user, id, body) }
         case 'purchase-receipt': return { id: recordReceipt(user, id, body) }
         case 'assess-training': assessTraining(user, id, body); break
         case 'stock': adjustStock(user, id, body.amount, body.reason); break

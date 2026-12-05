@@ -671,7 +671,18 @@ test('multi-line purchase receipts and matched supplier invoices preserve quanti
   await finance.send({ ...invoice, reference: 'INV-002' }, 400)
   await finance.send({ action: 'supplier-invoice-paid', id: matched.id, reference: 'bank-verified-001' })
   await finance.send({ action: 'supplier-invoice-paid', id: matched.id, reference: 'different-reference' }, 409)
-  await owner.send({ ...receipt, reference: 'Delivery #2', lines: [{ item: second, quantity: 4 }] })
+  const returnStock = { action: 'purchase-return', id: received.id, reference: 'RET-001', reason: 'Damaged stock', lines: [{ item: second, quantity: 2 }] }
+  await owner.send(returnStock, 400)
+  const balance = await owner.send({ ...receipt, reference: 'Delivery #2', lines: [{ item: second, quantity: 4 }] })
+  const returnBalance = { ...returnStock, id: balance.id }
+  const returned = await owner.send(returnBalance)
+  assert.equal((await owner.send(returnBalance)).id, returned.id)
+  await owner.send({ ...returnBalance, reference: 'RET-002', lines: [{ item: second, quantity: 3 }] }, 400)
+  const reopened = (await (await owner.get()).json()).entries
+  assert.equal(reopened.find(row => row.id === second).data.quantity, '8')
+  assert.equal(reopened.find(row => row.id === order).status, 'Partially received')
+  await finance.send({ ...invoice, reference: 'INV-002', amount: '12.40', lines: [{ item: second, quantity: 4 }] }, 400)
+  await owner.send({ ...receipt, reference: 'Replacement delivery', lines: [{ item: second, quantity: 2 }] })
   const state = (await (await owner.get()).json()).entries
   assert.equal(state.find(row => row.id === first).data.quantity, '4')
   assert.equal(state.find(row => row.id === second).data.quantity, '10')
@@ -708,4 +719,52 @@ test('team leaders can reassign open work only within their own team', async () 
   assert.equal((await (await owner.get()).json()).entries.find(row => row.id === work).data.employee, replacement)
   await owner.send({ action: 'status', id: work, status: 'In progress' })
   await leader.send({ action: 'assign-work', id: work, employee: original }, 400)
+})
+
+
+test('contract amendments preserve recorded SLA terms and apply to new requests', async () => {
+  const owner = client()
+  await owner.send({ action: 'register', name: 'Contract amendments', email: 'amendment-owner@example.test', password: 'synthetic-amendment-password' })
+  const create = async (module, fields) => (await owner.send({ action: 'create', module, ...fields })).id
+  const customer = await create('customers', { title: 'Contract customer', contact: 'Example', email: 'amendment-contact@example.test' })
+  const site = await create('sites', { title: 'Contract site', customer, kind: 'Site' })
+  const formatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' })
+  const today = formatter.format(new Date())
+  const contract = await create('contracts', {
+    title: 'Service agreement', site, start: formatter.format(Date.now() - 86400000), end: formatter.format(Date.now() + 86400000),
+    target: '98', responseMinutes: '30', amount: '1000.00', scope: 'Cleaning',
+  })
+  await owner.send({ action: 'status', id: contract, status: 'Active' })
+  const request = fields => create('requests', { site, priority: 'Urgent', details: 'Follow up with the customer.', ...fields })
+  const original = await request({ title: 'Original request' })
+  const amendment = { action: 'amend-contract', id: contract, start: today, reason: 'Extended response window', responseMinutes: '90' }
+  const cancelled = await owner.send(amendment)
+  await owner.send({ action: 'status', id: contract, status: 'Expired' }, 400)
+  await owner.send({ action: 'status', id: cancelled.id, status: 'Cancelled' })
+  const version = await owner.send(amendment)
+  await owner.send({ action: 'status', id: version.id, status: 'Active' })
+  const latest = await request({ title: 'New request' })
+  const rows = (await (await owner.get()).json()).entries
+  assert.equal(rows.find(row => row.id === contract).data.supersededFrom, today)
+  assert.equal(rows.find(row => row.id === version.id).data.version, '2')
+  assert.equal(rows.find(row => row.id === original).data.slaContract, contract)
+  assert.equal(rows.find(row => row.id === latest).data.slaContract, version.id)
+})
+
+test('bulk training is atomic and does not duplicate a retried assignment', async () => {
+  const owner = client()
+  await owner.send({ action: 'register', name: 'Training batch', email: 'batch-owner@example.test', password: 'synthetic-batch-password' })
+  const create = async (module, fields) => (await owner.send({ action: 'create', module, ...fields })).id
+  const customer = await create('customers', { title: 'Training customer', contact: 'Example', email: 'batch-contact@example.test' })
+  const site = await create('sites', { title: 'Training site', customer, kind: 'Site' })
+  const makeWorker = title => create('workforce', { title, team: 'Cleaning', site, email: title.toLowerCase() + '@batch.example.test' })
+  const first = await makeWorker('First')
+  const second = await makeWorker('Second')
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const batch = { action: 'assign-training-batch', title: 'Chemical safety', date, employees: [first, second], passingScore: '80' }
+  await owner.send({ ...batch, employees: [first, site] }, 400)
+  assert.equal((await owner.send(batch)).count, 2)
+  assert.equal((await owner.send(batch)).count, 0)
+  const rows = (await (await owner.get()).json()).entries.filter(row => row.kind === 'training' && row.title === batch.title)
+  assert.deepEqual(rows.map(row => row.data.employee).sort(), [first, second].sort())
 })

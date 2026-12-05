@@ -11,6 +11,12 @@ SiteOps can run its frontend and API on Vercel and persist workspaces, accounts,
 
 The app initializes its schema on the first API request. The Neon database role must be able to create tables and indexes. Keep Preview on a separate Neon branch or disable its database credentials. When neither Neon nor an external backend is configured, Vercel shows a setup page and the data API returns HTTP 503.
 
+## Diagnose `404 NOT_FOUND` on the public domain
+
+Open the latest production deployment using **Visit** from its Vercel deployment page. If that address serves SiteOps but the public domain returns Vercel’s `404 NOT_FOUND`, check that the public domain is assigned to the same project and points to that production deployment. If the desired domain is unavailable, copy the production address Vercel lists under **Domains**. Update `SITEOPS_PUBLIC_URL` to match and redeploy.
+
+An app setup screen or a 503 from `/api/siteops` means the request reached SiteOps. Check the production database variables and runtime logs there.
+
 ## Existing SQLite data
 
 Neon starts with an empty database. If you have an existing SiteOps workspace on SQLite, stop writes, take a backup, and run the migration against a new empty Neon database before allowing Vercel traffic:

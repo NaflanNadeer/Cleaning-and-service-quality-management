@@ -1,12 +1,12 @@
-export const inventoryKinds = ['inventory', 'suppliers', 'purchase-orders', 'purchase-receipts', 'stock-movement', 'assets', 'maintenance']
+export const inventoryKinds = ['inventory', 'suppliers', 'purchase-orders', 'purchase-receipts', 'purchase-returns', 'stock-movement', 'assets', 'maintenance']
 const qualityKinds = ['work', 'sites', 'workforce', 'inspection-templates', 'inspections', 'corrections', 'requests', 'safety-documents']
-const financeKinds = ['sites', 'contracts', 'costs', 'work', 'inventory', 'suppliers', 'purchase-orders', 'purchase-receipts', 'supplier-invoices']
+const financeKinds = ['sites', 'contracts', 'costs', 'work', 'inventory', 'suppliers', 'purchase-orders', 'purchase-receipts', 'purchase-returns', 'supplier-invoices']
 const auditorKinds = ['sites', 'work', 'inspections', 'corrections', 'service-reports', 'safety-documents']
 
 export const delegatedRoles = {
   'inventory-manager': { label: 'Inventory manager', readable: ['sites', ...inventoryKinds], writable: ['inventory', 'suppliers', 'purchase-orders', 'assets', 'maintenance'], statuses: ['suppliers', 'assets', 'purchase-orders'], pages: ['overview', 'sites', ...inventoryKinds] },
   'team-leader': { label: 'Team leader', readable: ['sites', 'workforce', 'work', 'shifts'], writable: [], statuses: [], pages: ['overview', 'work', 'workforce', 'sites', 'shifts'] },
-  'finance-officer': { label: 'Finance officer', readable: financeKinds, writable: ['costs'], statuses: [], pages: ['overview', 'contracts', 'costs', 'reports', 'settings', 'purchase-orders', 'purchase-receipts', 'supplier-invoices'] },
+  'finance-officer': { label: 'Finance officer', readable: financeKinds, writable: ['costs'], statuses: [], pages: ['overview', 'contracts', 'costs', 'reports', 'settings', 'purchase-orders', 'purchase-receipts', 'purchase-returns', 'supplier-invoices'] },
   'quality-officer': { label: 'Quality assurance officer', readable: qualityKinds, writable: ['inspection-templates', 'inspections', 'corrections'], statuses: ['inspection-templates', 'corrections'], pages: ['overview', ...qualityKinds] },
   auditor: { label: 'Auditor', readable: auditorKinds, writable: [], statuses: [], pages: ['overview', ...auditorKinds] },
 } satisfies Record<string, { label: string; readable: string[]; writable: string[]; statuses: string[]; pages: string[] }>

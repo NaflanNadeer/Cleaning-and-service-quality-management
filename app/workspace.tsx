@@ -328,7 +328,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   const sites = rows('sites').filter(row => row.status === 'Active')
   const shown = rows(current).filter(row => (!siteFilter || (current === 'sites' ? row.id : row.data.site) === siteFilter) && (!status || row.status === status) && (!search || [row.title, row.status, ...Object.values(row.data).map(value => named(value) === '—' ? value : named(value))].join(' ').toLowerCase().includes(search.toLowerCase())))
   const record = entries.find(row => row.id === selected)
-  const canCreate = (manager && !['stock-movement', 'purchase-receipts', 'supplier-invoices'].includes(current)) || !!permissions?.writable.includes(current) || (supervisor && ['inspections', 'corrections', 'requests'].includes(current)) || (user.role === 'customer' && current === 'requests')
+  const canCreate = (manager && !['stock-movement', 'purchase-receipts', 'purchase-returns', 'supplier-invoices'].includes(current)) || !!permissions?.writable.includes(current) || (supervisor && ['inspections', 'corrections', 'requests'].includes(current)) || (user.role === 'customer' && current === 'requests')
 
   function createForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -406,12 +406,38 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       </form>}
       {canReview && row.kind === 'corrections' && row.status === 'Ready for review' && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'Open' })}>Reopen correction</button>}
       {manager && row.kind === 'shifts' && row.status === 'Scheduled' && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'Absent' })}>Mark absent</button>}
-      {((manager && ['customers','sites','workforce','contracts','services','closures','suppliers','inspection-templates','checklists','schedules','assets','safety'].includes(row.kind)) || (['suppliers','assets','inspection-templates'].includes(row.kind) && permissions?.statuses.includes(row.kind))) && <label className="status-editor">Change status<select value={row.status} disabled={busy} onChange={event => void run({ action: 'status', id: row.id, status: event.target.value })}>{modules[row.kind].states.map(value => <option key={value} value={value}>{t(value)}</option>)}</select></label>}
+      {((manager && ['customers','sites','workforce','services','closures','suppliers','inspection-templates','checklists','schedules','assets','safety'].includes(row.kind)) || (['suppliers','assets','inspection-templates'].includes(row.kind) && permissions?.statuses.includes(row.kind))) && <label className="status-editor">Change status<select value={row.status} disabled={busy} onChange={event => void run({ action: 'status', id: row.id, status: event.target.value })}>{modules[row.kind].states.map(value => <option key={value} value={value}>{t(value)}</option>)}</select></label>}
       {row.kind === 'work' && row.status === 'Completed' && row.data.answers && <div className="action-form"><h3>Checklist responses</h3><dl className="record-data">{checklistFields(row.data.items).map((field, index) => {
         const value: unknown = JSON.parse(row.data.answers)[index]
         if (value === null) return null
         return <div key={index}><dt>{field.title}</dt><dd>{value === true ? 'Confirmed' : String(value ?? '')}</dd></div>
       })}</dl></div>}
+      {manager && row.kind === 'contracts' && !row.data.supersededFrom && !entries.some(item => item.id === row.data.successor && item.data.amendment === 'true') && (!row.data.amendment || row.status === 'Draft') && <label className="status-editor">Change status
+        <select value={row.status} disabled={busy} onChange={event => void run({ action: 'status', id: row.id, status: event.target.value })}>
+          {(row.data.amendment ? ['Draft','Active','Cancelled'] : ['Draft','Active','Expired']).map(value => <option key={value} value={value}>{t(value)}</option>)}
+        </select></label>}
+      {row.kind === 'contracts' && (row.data.previous || row.data.supersededFrom) && <div className="action-form">
+        <h3>Contract version {row.data.version || '1'}</h3>
+        {row.data.supersededFrom && <p>Superseded from {displayDate(row.data.supersededFrom)}</p>}
+        {row.data.amendmentReason && <p>{row.data.amendmentReason}</p>}
+        {row.data.previous && entries.some(item => item.id === row.data.previous) && <button className="button secondary" onClick={() => setSelected(row.data.previous)}>Open previous version</button>}
+      </div>}
+      {manager && row.kind === 'contracts' && row.status === 'Active' && !row.data.successor && <form className="form action-form" onSubmit={event => {
+        event.preventDefault()
+        void run({ action: 'amend-contract', id: row.id, ...formValues(event.currentTarget) }, result => {
+          if (typeof result.id === 'string') setSelected(result.id)
+        }, 'Contract amendment drafted.')
+      }}><h3>Draft an amendment</h3>
+        <label>Effective date<input name="start" type="date" min={today} max={row.data.end} required /></label>
+        <label>End date<input name="end" type="date" defaultValue={row.data.end} required /></label>
+        <label>Monthly value (QAR)<input name="amount" inputMode="decimal" defaultValue={row.data.amount} required /></label>
+        <label>On-time target (%)<input name="target" type="number" min={0} max={100} defaultValue={row.data.target} required /></label>
+        <label>Inspection SLA target (%)<input name="qualityTarget" type="number" min={0} max={100} defaultValue={row.data.qualityTarget} /></label>
+        <label>Complaint response SLA (minutes)<input name="responseMinutes" type="number" min={1} max={43200} defaultValue={row.data.responseMinutes} /></label>
+        <label>Service scope<textarea name="scope" maxLength={250} defaultValue={row.data.scope} required /></label>
+        <label>Amendment reason<textarea name="reason" required maxLength={1000} /></label>
+        <button className="button secondary" disabled={busy}>Create amendment draft</button>
+      </form>}
       {manager && row.kind === 'checklists' && row.status === 'Published' && <form className="form action-form" onSubmit={event => { event.preventDefault(); const values = formValues(event.currentTarget); void run({ action: 'revise-checklist', id: row.id, items: values.items }, result => { if (typeof result.id === 'string') setSelected(result.id) }, 'Checklist version saved.') }}><label>Revise checklist items<textarea name="items" required maxLength={4000} defaultValue={row.data.items} /></label><button className="button secondary" disabled={busy}>Publish new version</button></form>}
       {(manager || inventoryManager) && row.kind === 'inventory' && <form className="form action-form" onSubmit={event => { event.preventDefault(); const values = formValues(event.currentTarget); void run({ action: 'stock', id: row.id, amount: Number(values.units), reason: values.reason }) }}><label>Quantity adjustment<input required type="number" name="units" placeholder="e.g. −3 or 10" /></label><label>Reason<input required name="reason" maxLength={250} /></label><button className="button primary" disabled={busy}>Record movement</button></form>}
       {slaResult && <div className="action-form"><h3>Contract SLA · {slaResult}</h3>
@@ -453,8 +479,21 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         <label>Invoice total (QAR)<input name="amount" inputMode="decimal" required /></label>
         <button className="button primary" disabled={busy}>Match invoice</button></form>}
       </div>}
-      {['purchase-receipts','supplier-invoices'].includes(row.kind) && <div className="action-form">
+      {['purchase-receipts','purchase-returns','supplier-invoices'].includes(row.kind) && <div className="action-form">
         <dl className="record-data">{receiptLines(row).map(line => <div key={line.item}><dt>{named(line.item)}</dt><dd>{line.quantity}</dd></div>)}</dl>
+        {row.kind === 'purchase-receipts' && (manager || inventoryManager) && <form className="form" onSubmit={event => {
+          event.preventDefault()
+          const form = formValues(event.currentTarget)
+          const lines = receiptLines(row).map(line => ({ item: line.item, quantity: Number(form['return-' + line.item]) })).filter(line => line.quantity > 0)
+          void run({ action: 'purchase-return', id: row.id, reference: form.reference, reason: form.reason, lines }, result => {
+            if (typeof result.id === 'string') { navigate('purchase-returns'); setSelected(result.id) }
+          }, 'Supplier return recorded.')
+        }}><h3>Return unbilled stock</h3>
+          <label>Return reference<input name="reference" required maxLength={120} /></label>
+          {receiptLines(row).map(line => <label key={line.item}>{named(line.item)}<input name={'return-' + line.item} type="number" min={0} max={line.quantity} placeholder="0" /></label>)}
+          <label>Reason<input name="reason" required maxLength={250} /></label>
+          <button className="button secondary" disabled={busy}>Record return</button>
+        </form>}
         {row.kind === 'supplier-invoices' && row.data.paymentReference && <p>Payment reference {row.data.paymentReference}</p>}
         {row.kind === 'supplier-invoices' && row.status === 'Matched' && (manager || user.role === 'finance-officer') && <form className="form" onSubmit={event => {
           event.preventDefault()
@@ -541,7 +580,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           <section className="panel progress-panel"><div className="panel-heading"><div><h2>{t('Today’s progress')}</h2><p>{t('Work order completion')}</p></div><Clock3 size={20} /></div><div className="donut" style={{ '--complete': (todayWork.length ? completed / todayWork.length * 100 : 0) + '%' } as React.CSSProperties}><div><strong>{todayWork.length ? Math.round(completed / todayWork.length * 100) : 0}%</strong><span>completed</span></div></div><div className="progress-key"><div><i /><span>{t('Completed')}</span><strong>{completed}</strong></div><div><i /><span>{t('In progress')}</span><strong>{todayWork.filter(row => row.status === 'In progress').length}</strong></div><div><i /><span>{t('Open')}</span><strong>{todayWork.filter(row => row.status === 'Open').length}</strong></div></div></section></div>}
           <section className="panel table-panel"><div className="panel-heading"><div><h2>{t(user.role === 'customer' ? 'Recent service requests' : 'Recent work orders')}</h2><p>{t(user.role === 'customer' ? 'Track requests and resolutions' : 'Latest assignments across your locations')}</p></div><button className="button secondary" onClick={() => navigate(user.role === 'customer' ? 'requests' : 'work')}>View all <ArrowRight size={16} /></button></div>{table((user.role === 'customer' ? rows('requests') : work.toSorted((a, b) => b.data.date.localeCompare(a.data.date))).slice(0, 5), user.role !== 'customer')}</section>
         </>}
-        {module && <><div className="page-heading"><div><div className="eyebrow"><i /> {sections.find(section => section.keys.includes(current))?.title.toUpperCase()}</div><h1>{t(module.label)}</h1><p>{t(module.description)}</p></div><div className="heading-actions">{current === 'schedules' && manager && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'generate' }, result => setNotice(result.count + ' work orders generated.'), '')}><CalendarRange size={17} /> Generate work orders</button>}{current === 'work' && <button className="button secondary" onClick={() => open('scan-location')}><QrCode size={17} /> Scan location</button>}{canCreate && <button className="button primary" onClick={() => open(current)}><Plus size={18} /> New {t(module.singular)}</button>}</div></div>
+        {module && <><div className="page-heading"><div><div className="eyebrow"><i /> {sections.find(section => section.keys.includes(current))?.title.toUpperCase()}</div><h1>{t(module.label)}</h1><p>{t(module.description)}</p></div><div className="heading-actions">{current === 'schedules' && manager && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'generate' }, result => setNotice(result.count + ' work orders generated.'), '')}><CalendarRange size={17} /> Generate work orders</button>}{current === 'work' && <button className="button secondary" onClick={() => open('scan-location')}><QrCode size={17} /> Scan location</button>}{current === 'training' && manager && <button className="button secondary" onClick={() => open('training-batch')}>Assign to multiple employees</button>}{canCreate && <button className="button primary" onClick={() => open(current)}><Plus size={18} /> New {t(module.singular)}</button>}</div></div>
           <section className="panel table-panel"><div className="toolbar"><div className="search"><Search size={17} /><input aria-label={'Search ' + module.label} placeholder={'Search ' + module.label.toLowerCase() + '…'} value={search} onChange={event => setSearch(event.target.value)} /></div><select aria-label="Filter by status" value={status} onChange={event => setStatus(event.target.value)}><option value="">{t('All statuses')}</option>{module.states.map(value => <option key={value} value={value}>{t(value)}</option>)}</select>{siteFilter && <button className="button secondary" onClick={() => setSiteFilter('')}><MapPin size={15} />{named(siteFilter)} <X size={14} /></button>}</div>{table(shown, current === 'work')}</section>
         </>}
         {current === 'reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> MANAGEMENT</div><h1>{t('Reports')}</h1><p>Review operational activity and recorded contract costs.</p></div><div className="heading-actions"><button className="button secondary" onClick={() => window.print()}>{t('Print report')}</button>{manager && <a className="button primary" href={endpoint + '?csv'}><ArrowDownToLine size={17} /> Download service CSV</a>}</div></div><section className="panel"><div className="panel-heading"><div><h2>{t('Service delivery')}</h2><p>{t('Scheduled and completed work orders')}</p></div><select value={period} aria-label="Reporting period" onChange={event => setPeriod(Number(event.target.value))}><option value={7}>{t('Last 7 days')}</option><option value={14}>{t('Last 14 days')}</option></select></div>{reportChart()}<div className="legend"><span><i /> Scheduled</span><span><i /> Completed</span></div></section><section className="panel table-panel"><div className="panel-heading"><div><h2>{t('Contract values and costs')}</h2><p>Monthly scheduled revenue less recorded costs. The estimate is shown for months covered by the full contract term.</p></div><label>Month <input type="month" value={reportMonth} onChange={event => { if (event.target.value) setReportMonth(event.target.value) }} /></label></div><div className="table-scroll"><table><thead><tr><th>{t('Contract')}</th><th>{t('Monthly value')}</th><th>{t('Recorded costs')}</th><th>Estimated contribution</th><th>Completed on time</th><th>{t('Renewal')}</th></tr></thead><tbody>{rows('contracts').map(contract => {
@@ -577,7 +616,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       </main>
     </div>
     {(dialog || record) && <div className="modal-shade" onClick={() => { if (!busy) { setDialog(undefined); setSelected(undefined); setError('') } }}><section role="dialog" aria-modal="true" aria-label={dialog ? 'Workspace action' : record?.title} className="modal" onClick={event => event.stopPropagation()}>
-      <div className="modal-heading"><div><span className="eyebrow">{dialog ? 'WORKSPACE' : label(record!.kind).toUpperCase()}</span><h2>{dialog === 'notification-settings' ? 'Notification settings' : dialog === 'scan-location' ? 'Scan a location QR' : dialog === 'workspaces' ? 'Your workspaces' : dialog === 'invitation' ? 'Invitation link' : dialog === 'profile' ? user.name : dialog === 'activity' ? 'Recent activity' : dialog === 'notifications' ? 'Notifications' : dialog === 'provision' ? 'Add an account' : dialog === 'publish-report' ? 'Publish service report' : dialog && modules[dialog] ? 'New ' + modules[dialog].singular : record?.title}</h2></div><button className="icon-button" aria-label="Close dialog" onClick={() => { setDialog(undefined); setSelected(undefined); setError('') }}><X size={22} /></button></div>
+      <div className="modal-heading"><div><span className="eyebrow">{dialog ? 'WORKSPACE' : label(record!.kind).toUpperCase()}</span><h2>{dialog === 'training-batch' ? 'Assign training to employees' : dialog === 'notification-settings' ? 'Notification settings' : dialog === 'scan-location' ? 'Scan a location QR' : dialog === 'workspaces' ? 'Your workspaces' : dialog === 'invitation' ? 'Invitation link' : dialog === 'profile' ? user.name : dialog === 'activity' ? 'Recent activity' : dialog === 'notifications' ? 'Notifications' : dialog === 'provision' ? 'Add an account' : dialog === 'publish-report' ? 'Publish service report' : dialog && modules[dialog] ? 'New ' + modules[dialog].singular : record?.title}</h2></div><button className="icon-button" aria-label="Close dialog" onClick={() => { setDialog(undefined); setSelected(undefined); setError('') }}><X size={22} /></button></div>
       {error && <div className="alert" role="alert">{t(error)}</div>}
       {dialog === 'scan-location' && <QrScanner />}
       {dialog === 'workspaces' && <div className="form">
@@ -590,6 +629,21 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         }}><label>New company name<input name="name" required minLength={2} maxLength={100} /></label>
         <button className="button primary" disabled={busy}>Create workspace</button></form>}
       </div>}
+      {dialog === 'training-batch' && <form className="form" onSubmit={event => {
+        event.preventDefault()
+        const fields = new FormData(event.currentTarget)
+        void run({ action: 'assign-training-batch', ...Object.fromEntries(fields), employees: fields.getAll('employees') }, result => {
+          setDialog(undefined)
+          setNotice(String(result.count) + ' new training assignment(s).')
+        }, '')
+      }}>
+        <label>Course name<input name="title" required maxLength={250} /></label>
+        <label>Active employees<select name="employees" multiple required size={6}>{rows('workforce').filter(item => item.status === 'Active').map(item => <option key={item.id} value={item.id}>{item.title} · {item.data.team}</option>)}</select></label>
+        <label>Expiry date<input name="date" type="date" defaultValue={today} required /></label>
+        <label>Passing score (%)<input name="passingScore" type="number" min={0} max={100} /></label>
+        <label>Renew after (days)<input name="renewAfterDays" type="number" min={30} max={3650} /></label>
+        <button className="button primary" disabled={busy}>Assign training</button>
+      </form>}
       {dialog === 'notification-settings' && snapshot.notificationSettings && <form className="form" onSubmit={event => {
         event.preventDefault()
         const form = formValues(event.currentTarget)
