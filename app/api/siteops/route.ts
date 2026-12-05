@@ -1,0 +1,257 @@
+import { issueAccountLink, redeemAccountLink } from '../../../lib/account-links'
+import { checkoutEnabled, startCheckout } from '../../../lib/checkout'
+import { newTotpSecret, useSecondFactor, verifyTotp } from '../../../lib/totp'
+import { randomUUID } from 'node:crypto'
+import { NextRequest, NextResponse } from 'next/server'
+import QRCode from 'qrcode'
+import sharp from 'sharp'
+import { actor, hash, matches, passwordHash, startSession } from '../../../lib/auth'
+import { add, audit, db, entries, transaction } from '../../../lib/db'
+import { accessible, adjustStock, create, generate, isManager, provision, publishReport, renewContract, Rejected, requireThat, reviseChecklist, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
+
+import { subscription, trialLength } from '../../../lib/subscriptions'
+
+export const runtime = 'nodejs'
+const cookie = 'siteops_session'
+const json = (value: unknown, status = 200) => NextResponse.json(value, { status, headers: { 'Cache-Control': 'private, no-store' } })
+function getActor(req: NextRequest) {
+  const user = actor(req.cookies.get(cookie)?.value)
+  requireThat(user, 'Sign in to continue.', 401)
+  return user
+}
+function session(req: NextRequest, id: string) {
+  const response = json({ ok: true })
+  response.cookies.set(cookie, startSession(id), { httpOnly: true, sameSite: 'lax', secure: req.headers.get('origin')?.startsWith('https:') ?? (req.nextUrl.protocol === 'https:'), path: '/', maxAge: 43200 })
+  return response
+}
+function errorResponse(error: unknown) {
+  if (error instanceof Rejected) return json({ error: error.message }, error.status)
+  console.error(error)
+  return json({ error: 'The operation could not be completed.' }, 500)
+}
+function csv(value: string) {
+  const safe = /^[\s]*[=+@\-\t\r]/.test(value) ? "'" + value : value
+  return '"' + safe.replaceAll('"', '""') + '"'
+}
+
+export async function GET(req: NextRequest) {
+  try {
+    const user = getActor(req)
+    const query = req.nextUrl.searchParams
+    const file = query.get('file')
+    const qr = query.get('qr')
+    if (file) {
+      const stored = db.prepare('SELECT entry,media,content FROM files WHERE tenant=? AND id=?').get(user.tenant, file) as { entry: string; media: string; content: Uint8Array } | undefined
+      requireThat(stored, 'File unavailable.', 404)
+      accessible(user, stored.entry)
+      return new Response(new Uint8Array(stored.content), { headers: { 'Content-Type': stored.media, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } })
+    }
+    if (qr) {
+      requireThat(isManager(user), 'Permission denied.', 403)
+      const site = accessible(user, qr)
+      requireThat(site.kind === 'sites' && site.data.qr, 'Location code unavailable.', 404)
+      const origin = process.env.SITEOPS_PUBLIC_URL || req.nextUrl.origin
+      const link = new URL('/', origin)
+      link.searchParams.set('location', site.data.qr)
+      const bytes = await QRCode.toBuffer(link.href, { width: 360, margin: 4 })
+      return new Response(new Uint8Array(bytes), { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store' } })
+    }
+    const all = entries(user.tenant)
+    const rows = all.filter(row => visible(user, row))
+    if (query.has('csv')) {
+      requireThat(isManager(user), 'Permission denied.', 403)
+      const values = [['Type', 'Title', 'Status', 'Created'], ...rows.filter(row => ['work','inspections','corrections','requests'].includes(row.kind)).map(row => [row.kind, row.title, row.status, row.created])]
+      return new Response(values.map(line => line.map(csv).join(',')).join('\r\n'), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename=siteops-service-report.csv', 'Cache-Control': 'private, no-store' } })
+    }
+    const location = query.get('location')
+    const scopedSite = location ? rows.find(row => row.kind === 'sites' && row.data.qr === location && row.status === 'Active')?.id : undefined
+    if (location) requireThat(scopedSite, 'This location QR is unavailable to your account.', 404)
+    const accounts = user.role === 'owner' ? db.prepare("SELECT id,email,role,active,password='' AS pending FROM accounts WHERE tenant=? AND id<>? ORDER BY email").all(user.tenant, user.id) : []
+    const events = isManager(user) ? db.prepare('SELECT action,entry,at FROM audit WHERE tenant=? ORDER BY id DESC LIMIT 15').all(user.tenant) : []
+    return json({
+      user: { id: user.id, mfa: !!db.prepare('SELECT 1 FROM second_factors WHERE account=? AND enabled=1').get(user.id), name: user.name, role: user.role, email: user.demo ? '' : user.email, demo: !!user.demo },
+      entries: rows.map(row => {
+        const { qr: locationToken, ...data } = row.data
+        return { ...row, data: locationToken && isManager(user) ? { ...data, hasQr: 'true' } : data }
+      }),
+      accounts, events, scopedSite,
+      billing: user.role === 'owner' && !user.demo ? { checkout: checkoutEnabled(), invoices: db.prepare('SELECT id,plan,amount_minor AS amount,period,paid,reference FROM invoices WHERE tenant=? ORDER BY period DESC LIMIT 100').all(user.tenant) } : undefined, notifications: db.prepare('SELECT event_key AS id,message,created,read FROM notifications WHERE account=? ORDER BY created DESC LIMIT 40').all(user.id), subscription: isManager(user) ? subscription(user.tenant, user.demo) : undefined,
+    })
+  } catch (error) { return errorResponse(error) }
+}
+
+async function boundedBody(req: NextRequest, limit: number) {
+  const reader = req.body?.getReader()
+  requireThat(reader, 'Missing request body.')
+  const chunks: Uint8Array[] = []
+  let total = 0
+  while (true) {
+    const part = await reader.read()
+    if (part.done) break
+    total += part.value.byteLength
+    if (total > limit) {
+      await reader.cancel()
+      throw new Rejected('Request is too large.', 413)
+    }
+    chunks.push(part.value)
+  }
+  return Buffer.concat(chunks, total)
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const origin = req.headers.get('origin')
+    requireThat(origin && (new URL(origin).host === req.headers.get('host') || new URL(origin).host === req.headers.get('x-forwarded-host') || origin === process.env.SITEOPS_PUBLIC_URL?.replace(/\/$/, '')), 'Invalid request origin.', 403)
+    const size = Number(req.headers.get('content-length') || 0)
+    requireThat(size <= 3_100_000, 'Upload is too large.', 413)
+    if (req.headers.get('content-type')?.startsWith('multipart/form-data')) {
+      requireThat(getActor(req).role !== 'customer', 'Permission denied.', 403)
+      const bytes = await boundedBody(req, 3_100_000)
+      let form: FormData
+      try {
+        form = await new Response(new Uint8Array(bytes), { headers: { 'Content-Type': req.headers.get('content-type')! } }).formData()
+      } catch { throw new Rejected('Invalid upload.') }
+      const id = String(form.get('id') || '')
+      const file = form.get('file')
+      const phase = String(form.get('phase'))
+      requireThat(file instanceof File && file.size <= 3_000_000 && ['before','after'].includes(phase), 'Provide a JPEG or PNG of up to 3 MB.')
+      let normalized: Buffer
+      try {
+        const image = sharp(Buffer.from(await file.arrayBuffer()), { limitInputPixels: 20_000_000 })
+        const metadata = await image.metadata()
+        requireThat(metadata.format === 'jpeg' || metadata.format === 'png', 'Provide a JPEG or PNG.')
+        normalized = await image.rotate().resize(1500, 1500, { fit: 'inside', withoutEnlargement: true }).flatten({ background: '#ffffff' }).jpeg({ quality: 82 }).toBuffer()
+      } catch { throw new Rejected('Provide a valid JPEG or PNG under 20 megapixels.') }
+      const user = getActor(req)
+      transaction(() => {
+        const row = accessible(user, id)
+        requireThat(row.kind === 'work' && row.status !== 'Completed', 'This work order cannot accept evidence.')
+        const fileId = randomUUID()
+        const previous = row.data[phase]
+        db.prepare('INSERT INTO files VALUES(?,?,?,?,?)').run(user.tenant, fileId, id, 'image/jpeg', normalized)
+        row.data[phase] = fileId
+        db.prepare('UPDATE entries SET data=? WHERE tenant=? AND id=?').run(JSON.stringify(row.data), user.tenant, id)
+        if (previous) db.prepare('DELETE FROM files WHERE tenant=? AND id=?').run(user.tenant, previous)
+        audit(user.tenant, user.id, 'evidence:' + phase, id)
+      })
+      return json({ ok: true })
+    }
+    requireThat(req.headers.get('content-type')?.startsWith('application/json'), 'Expected JSON.')
+    const raw = (await boundedBody(req, 32_000)).toString('utf8')
+    let body: Record<string, unknown>
+    try { body = JSON.parse(raw) } catch { throw new Rejected('Invalid JSON.') }
+    requireThat(body && typeof body === 'object' && !Array.isArray(body), 'Invalid request.')
+    const action = body.action
+    if (action === 'login' || action === 'register' || action === 'demo' || action === 'redeem-link') {
+      const source = req.headers.get('x-real-ip') || req.headers.get('x-forwarded-for')?.split(',')[0] || 'local'
+      const key = hash(String(action) + ':' + source.slice(0, 128))
+      const now = Date.now()
+      const limit = db.prepare('INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN until<=? THEN 1 ELSE hits+1 END, until=CASE WHEN until<=? THEN excluded.until ELSE until END RETURNING hits').get(key, now + 900_000, now, now) as { hits: number }
+      requireThat(limit.hits <= 25, 'Too many attempts. Try again later.', 429)
+      if (action === 'demo') {
+        requireThat(process.env.SITEOPS_DEMO === '1', 'Demo access is disabled.', 403)
+        return session(req, seedDemo())
+      }
+      if (action === 'redeem-link') {
+        const redeemed = transaction(() => redeemAccountLink(String(body.token ?? ''), String(body.password ?? ''), String(body.purpose ?? '')))
+        requireThat(redeemed, 'This link is invalid or expired, or the password is outside the 12 to 128 character range.')
+        return json({ ok: true })
+      }
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+      const password = typeof body.password === 'string' ? body.password : ''
+      requireThat(email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && password.length <= 128, 'Enter a valid email and password.')
+      if (action === 'login') {
+        const account = db.prepare('SELECT id,password FROM accounts WHERE email=? AND active=1').get(email) as { id: string; password: string } | undefined
+        const valid = matches(password, account?.password || undefined)
+        requireThat(valid && account?.password, 'Email or password is incorrect.', 401)
+        return transaction(() => {
+          requireThat(useSecondFactor(account.id, body.code), 'Enter a valid, unused authenticator code.', 401)
+          return session(req, account.id)
+        })
+      }
+      const name = typeof body.name === 'string' ? body.name.trim() : ''
+      requireThat(name.length >= 2 && name.length <= 100 && password.length >= 12, 'Enter a workspace name and a password of 12 to 128 characters.')
+      const id = transaction(() => {
+        requireThat(!db.prepare('SELECT 1 FROM accounts WHERE email=?').get(email), 'This email is already in use.', 409)
+        const tenant = randomUUID()
+        const id = randomUUID()
+        db.prepare('INSERT INTO tenants(id,name) VALUES(?,?)').run(tenant, name)
+        db.prepare("INSERT INTO accounts(id,tenant,email,password,role) VALUES(?,?,?,?,'owner')").run(id, tenant, email, passwordHash(password))
+        db.prepare("INSERT INTO subscriptions VALUES(?,'Starter',?)").run(tenant, Date.now() + trialLength)
+        add(tenant, 'preferences', 'Workspace preferences', 'Active', { currency: 'QAR', timeZone: 'Asia/Qatar' })
+        return id
+      })
+      return session(req, id)
+    }
+    if (action === 'logout') {
+      const token = req.cookies.get(cookie)?.value
+      if (token) db.prepare('DELETE FROM sessions WHERE token=?').run(hash(token))
+      const response = json({ ok: true })
+      response.cookies.delete(cookie)
+      return response
+    }
+    const user = getActor(req)
+    const id = typeof body.id === 'string' ? body.id : ''
+    if (action === 'start-checkout') return json({ url: await startCheckout(user, id) })
+    const result = transaction(() => {
+      switch (action) {
+        case 'create': return { id: create(user, String(body.module), body) }
+        case 'status': transition(user, id, body.status, body); break
+        case 'generate': return { count: generate(user) }
+        case 'renew-contract': return { id: renewContract(user, id, body) }
+        case 'revise-checklist': return { id: reviseChecklist(user, id, body.items) }
+        case 'publish-report': return { id: publishReport(user, body) }
+        case 'read-notifications': db.prepare('UPDATE notifications SET read=1 WHERE account=? AND read=0').run(user.id); break;
+        case 'transfer-stock': transferStock(user, id, body.destination, body.quantity, body.reason); break;
+        case 'stock': adjustStock(user, id, body.amount, body.reason); break
+        case 'qr': rotateQr(user, id); break
+        case 'invite': {
+          const account = provision(user, body, true)
+          return { token: issueAccountLink(account, 'invite') }
+        }
+        case 'reissue-invite': {
+          requireThat(user.role === 'owner', 'Permission denied.', 403)
+          requireThat(db.prepare("SELECT 1 FROM accounts WHERE tenant=? AND id=? AND active=1 AND password='' AND role<>'owner'").get(user.tenant, id), 'Invitation unavailable.', 404)
+          audit(user.tenant, user.id, 'account:reissue-invitation', id)
+          return { token: issueAccountLink(id, 'invite') }
+        }
+        case 'mfa-start':
+        case 'mfa-confirm':
+        case 'mfa-disable': {
+          requireThat(!user.demo, 'Authenticator setup requires a registered account.')
+          const account = db.prepare('SELECT password FROM accounts WHERE id=?').get(user.id) as { password: string }
+          requireThat(typeof body.password === 'string' && body.password.length <= 128 && matches(body.password, account.password), 'The current password is incorrect.', 401)
+          const factor = db.prepare('SELECT secret,enabled,last_step FROM second_factors WHERE account=?').get(user.id) as { secret: string; enabled: number; last_step: number } | undefined
+          if (action === 'mfa-start') {
+            requireThat(!factor?.enabled, 'An authenticator is already enabled.')
+            const secret = newTotpSecret()
+            db.prepare('INSERT OR REPLACE INTO second_factors VALUES(?,?,0,-1)').run(user.id, secret)
+            return { secret }
+          }
+          if (action === 'mfa-confirm') {
+            requireThat(factor && !factor.enabled, 'Start authenticator setup first.')
+            const step = verifyTotp(factor.secret, body.code, -1)
+            requireThat(step !== null, 'Enter a valid authenticator code.', 401)
+            db.prepare('UPDATE second_factors SET enabled=1,last_step=? WHERE account=?').run(step, user.id)
+          } else {
+            requireThat(factor?.enabled && useSecondFactor(user.id, body.code), 'Enter a valid, unused authenticator code.', 401)
+            db.prepare('DELETE FROM second_factors WHERE account=?').run(user.id)
+          }
+          db.prepare('DELETE FROM sessions WHERE account=? AND token<>?').run(user.id, hash(req.cookies.get(cookie)?.value ?? ''))
+          audit(user.tenant, user.id, action, user.id)
+          break
+        }
+        case 'provision': provision(user, body); break
+        case 'revoke':
+          requireThat(user.role === 'owner', 'Permission denied.', 403)
+          requireThat(db.prepare("UPDATE accounts SET active=0 WHERE tenant=? AND id=? AND role<>'owner' AND active=1").run(user.tenant, id).changes, 'Account unavailable.', 404)
+          db.prepare('DELETE FROM sessions WHERE account=?').run(id)
+          audit(user.tenant, user.id, 'account:revoke', id)
+          break
+        default: throw new Rejected('Unknown action.')
+      }
+      return { ok: true }
+    })
+    return json(result)
+  } catch (error) { return errorResponse(error) }
+}

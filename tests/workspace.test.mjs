@@ -1,0 +1,298 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { once } from 'node:events'
+import { createServer } from 'node:net'
+import { after, before, test } from 'node:test'
+import { chromium } from 'playwright'
+import sharp from 'sharp'
+import { createHmac } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+
+let server
+let database
+let base
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+before(async () => {
+  const socket = createServer()
+  socket.listen(0, '127.0.0.1')
+  await once(socket, 'listening')
+  const { port } = socket.address()
+  await new Promise(resolve => socket.close(resolve))
+  database = await mkdtemp(join(tmpdir(), 'siteops-test-'))
+  base = 'http://127.0.0.1:' + port
+  server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(port)], {
+    env: { ...process.env, SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, STRIPE_SECRET_KEY: 'synthetic-provider-key', STRIPE_WEBHOOK_SECRET: 'synthetic-webhook-secret' },
+    stdio: 'inherit',
+  })
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (server.exitCode !== null) throw new Error('Test server exited.')
+    try { if ((await fetch(base)).ok) return } catch {}
+    await delay(100)
+  }
+  throw new Error('Test server did not start.')
+})
+after(async () => {
+  if (server && server.exitCode === null) {
+    const exit = once(server, 'exit')
+    server.kill('SIGTERM')
+    await exit
+  }
+  if (database) await rm(database, { recursive: true, force: true })
+})
+
+function client() {
+  let cookie = ''
+  return {
+    async send(payload, expected = 200) {
+      const json = !(payload instanceof FormData)
+      const response = await fetch(base + '/api/siteops', {
+        method: 'POST',
+        headers: { origin: base, cookie, ...(json ? { 'content-type': 'application/json' } : {}) },
+        body: json ? JSON.stringify(payload) : payload,
+      })
+      const data = await response.json()
+      assert.equal(response.status, expected, JSON.stringify(data))
+      const session = response.headers.get('set-cookie')
+      if (session) cookie = session.split(';')[0]
+      return data
+    },
+    get: suffix => fetch(base + '/api/siteops' + (suffix || ''), { headers: { cookie } }),
+    platform(payload) {
+      return fetch(base + '/api/platform', payload ? { method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' }, body: JSON.stringify(payload) } : { headers: { cookie } })
+    },
+  }
+}
+
+test('two tenants, employee evidence, inspection, customer requests and account revocation', async () => {
+  const owner = client()
+  const other = client()
+  const worker = client()
+  const customerUser = client()
+  const password = 'synthetic-test-password'
+  await owner.send({ action: 'register', name: 'Tenant Alpha', email: 'alpha@example.test', password })
+  await other.send({ action: 'register', name: 'Tenant Beta', email: 'beta@example.test', password })
+  const create = async (kind, fields) => (await owner.send({ action: 'create', module: kind, ...fields })).id
+  const customer = await create('customers', { title: 'Customer One', contact: 'Test contact', email: 'contact@example.test' })
+  const site = await create('sites', { title: 'Main site', customer, kind: 'Site' })
+  const employee = await create('workforce', { title: 'Test employee', email: 'worker@example.test', team: 'Cleaning', site })
+  const checklist = await create('checklists', { title: 'Daily', items: 'Clean floor\nEmpty bins' })
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const work = await create('work', { title: 'Floor cleaning', site, employee, checklist, date })
+  assert.equal((await (await other.get()).json()).entries.some(row => row.id === work), false)
+  await other.send({ action: 'status', id: work, status: 'In progress' }, 404)
+  await owner.send({ action: 'qr', id: site })
+  assert.equal((await owner.get('?qr=' + site)).headers.get('content-type'), 'image/png')
+  await owner.send({ action: 'provision', role: 'employee', scope: employee, email: 'worker@example.test', password })
+  await worker.send({ action: 'login', email: 'worker@example.test', password })
+  await worker.send({ action: 'create', module: 'inventory' }, 403)
+  await worker.send({ action: 'status', id: work, status: 'In progress' })
+  await worker.send({ action: 'status', id: work, status: 'Completed', answers: [true] }, 400)
+  const pixel = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#aaa' } }).png().toBuffer()
+  const form = new FormData()
+  form.set('id', work)
+  form.set('phase', 'before')
+  form.set('file', new Blob([pixel], { type: 'image/png' }), 'test.png')
+  await worker.send(form)
+  const schedule = await create('schedules', { title: 'Daily floor', site, employee, checklist, date, repeat: 'Daily' })
+  await owner.send({ action: 'revise-checklist', id: checklist, items: 'Clean floor\nEmpty bins\nSanitize handles' })
+  const state = await (await worker.get()).json()
+  assert.equal(state.entries.find(row => row.id === work).data.items, 'Clean floor\nEmpty bins')
+  const file = state.entries.find(row => row.id === work).data.before
+  assert.equal((await worker.get('?file=' + file)).headers.get('content-type'), 'image/jpeg')
+  assert.equal((await other.get('?file=' + file)).status, 404)
+  await worker.send({ action: 'status', id: work, status: 'Completed', answers: [true, true] })
+  await create('inspections', { title: 'Inspection', work, score: '98', critical: 'Yes', notes: 'Synthetic failure' })
+  const correction = (await (await worker.get()).json()).entries.find(row => row.kind === 'corrections')
+  assert.equal(correction.status, 'Open')
+  await worker.send({ action: 'status', id: correction.id, status: 'Ready for review' })
+  await worker.send({ action: 'status', id: correction.id, status: 'Verified' }, 400)
+  await owner.send({ action: 'status', id: correction.id, status: 'Verified' })
+  assert.equal((await owner.send({ action: 'generate' })).count, 14)
+  assert.equal((await owner.send({ action: 'generate' })).count, 0)
+  const generated = (await (await worker.get()).json()).entries.filter(row => row.kind === 'work' && row.data.schedule === schedule)
+  assert.equal(generated.length, 14)
+  assert.ok(generated.every(row => row.data.checklistVersion === '2'))
+  await owner.send({ action: 'provision', role: 'customer', scope: customer, email: 'client@example.test', password })
+  await customerUser.send({ action: 'login', email: 'client@example.test', password })
+  const request = (await customerUser.send({ action: 'create', module: 'requests', title: 'Additional service', site, priority: 'Normal', details: 'Synthetic request' })).id
+  await owner.send({ action: 'status', id: request, status: 'In review' })
+  await owner.send({ action: 'status', id: request, status: 'Resolved', resolution: 'Service scheduled' })
+  await owner.send({ action: 'publish-report', site, start: date, end: date })
+  const customerEntries = (await (await customerUser.get()).json()).entries
+  assert.deepEqual(new Set(customerEntries.map(row => row.kind)), new Set(['sites', 'requests', 'service-reports']))
+  assert.equal(customerEntries.find(row => row.id === request).data.resolution, 'Service scheduled')
+  const report = customerEntries.find(row => row.kind === 'service-reports')
+  assert.equal(report.data.completed, '1')
+  assert.equal(report.data.average, '98%')
+  const inbox = (await (await customerUser.get()).json()).notifications
+  assert.equal(inbox.length, 2)
+  await customerUser.send({ action: 'read-notifications' })
+  assert.ok((await (await customerUser.get()).json()).notifications.every(item => item.read))
+  assert.equal((await customerUser.get('?csv')).status, 403)
+  assert.equal((await owner.get('?csv')).headers.get('content-type'), 'text/csv; charset=utf-8')
+  const account = (await (await owner.get()).json()).accounts.find(row => row.role === 'employee')
+  await owner.send({ action: 'revoke', id: account.id })
+  assert.equal((await worker.get()).status, 401)
+})
+
+test('demo dashboard and navigation render at desktop and mobile widths', async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', headless: true })
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.goto(base)
+    await page.getByRole('button', { name: 'Explore demo workspace' }).click()
+    await page.getByRole('heading', { name: 'Operations dashboard' }).waitFor()
+    await page.getByRole('button', { name: 'Work orders', exact: true }).click()
+    await page.getByRole('heading', { name: 'Work orders' }).waitFor()
+    await page.getByRole('textbox', { name: 'Search Work orders' }).fill('Lobby morning')
+    assert.ok(await page.getByRole('button', { name: 'Lobby morning clean', exact: true }).count())
+    assert.equal(await page.getByRole('button', { name: 'Restroom deep clean', exact: true }).count(), 0)
+    await page.getByRole('textbox', { name: 'Search Work orders' }).fill('Evening glass cleaning')
+    const today = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Qatar', month: 'short', day: 'numeric', year: 'numeric' }).format(new Date())
+    await page.getByRole('row').filter({ hasText: today }).getByRole('button', { name: 'Evening glass cleaning', exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: 'Start work' }).click()
+    await dialog.getByRole('checkbox').first().waitFor()
+    for (const checkbox of await dialog.getByRole('checkbox').all()) await checkbox.check()
+    await page.context().setOffline(true)
+    await dialog.getByRole('button', { name: 'Complete work' }).click()
+    await dialog.getByText('Completion pending sync').waitFor()
+    await page.context().setOffline(false)
+    await page.getByText('1 offline completion(s) synced.', { exact: true }).waitFor()
+    await dialog.getByRole('button', { name: 'Close dialog' }).click()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole('button', { name: 'Open navigation' }).click()
+    await page.getByRole('button', { name: 'Overview', exact: true }).click()
+    await page.getByRole('heading', { name: 'Operations dashboard' }).waitFor()
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+    await page.getByRole('button', { name: 'العربية', exact: true }).click()
+    await page.getByRole('heading', { name: 'لوحة العمليات' }).waitFor()
+    assert.equal(await page.locator('html').getAttribute('dir'), 'rtl')
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+
+function authenticatorCode(secret, offset = 0) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+  const bits = [...secret].map(character => alphabet.indexOf(character).toString(2).padStart(5, '0')).join('')
+  const bytes = Buffer.from(bits.match(/.{8}/g).map(group => parseInt(group, 2)))
+  const counter = Buffer.alloc(8)
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + offset))
+  const digest = createHmac('sha1', bytes).update(counter).digest()
+  return String((digest.readUInt32BE(digest.at(-1) & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0')
+}
+
+test('one-time invitations, authenticator, and platform access', async () => {
+  const owner = client()
+  const invited = client()
+  const password = 'synthetic-test-password'
+  const email = 'survey-owner@example.test'
+  await owner.send({ action: 'register', name: 'Survey workspace', email, password })
+  assert.equal((await owner.platform()).status, 403)
+  const { token } = await owner.send({ action: 'invite', role: 'manager', email: 'invited-manager@example.test' })
+  await invited.send({ action: 'redeem-link', purpose: 'invite', token, password })
+  await invited.send({ action: 'redeem-link', purpose: 'invite', token, password }, 400)
+  await invited.send({ action: 'login', email: 'invited-manager@example.test', password })
+  const { secret } = await owner.send({ action: 'mfa-start', password })
+  await owner.send({ action: 'mfa-confirm', password, code: authenticatorCode(secret, -1) })
+  const second = client()
+  await second.send({ action: 'login', email, password }, 401)
+  const local = new DatabaseSync(join(database, 'test.sqlite'))
+  const operator = local.prepare('SELECT id,tenant FROM accounts WHERE email=?').get(email)
+  local.prepare('INSERT INTO platform_operators VALUES(?,?)').run(operator.id, new Date().toISOString())
+  local.close()
+  assert.equal((await owner.platform()).status, 200)
+  const code = authenticatorCode(secret)
+  assert.equal((await owner.platform({ action: 'set-plan', tenant: operator.tenant, plan: 'Professional', code })).status, 200)
+  assert.equal((await owner.platform({ action: 'set-plan', tenant: operator.tenant, plan: 'Business', code })).status, 401)
+  const data = await (await owner.platform()).json()
+  assert.equal(data.tenants.find(item => item.id === operator.tenant).plan, 'Professional')
+})
+
+test('typed checklists, independent weighted reinspection, schedule closures and stock transfer', async () => {
+  const owner = client()
+  const reviewer = client()
+  const password = 'third-synthetic-password'
+  await owner.send({ action: 'register', name: 'Quality workspace', email: 'quality@example.test', password })
+  const create = async (module, fields, by = owner) => (await by.send({ action: 'create', module, ...fields })).id
+  const customer = await create('customers', { title: 'Quality customer', contact: 'Example', email: 'example@example.test' })
+  const site = await create('sites', { title: 'Quality site', customer, kind: 'Site' })
+  const destinationSite = await create('sites', { title: 'Stock site', customer, kind: 'Site' })
+  const employee = await create('workforce', { title: 'Quality employee', email: 'cleaner@example.test', team: 'Cleaning', site })
+  const checklist = await create('checklists', { title: 'Typed checklist', items: 'Clean floor\nnumber | Temperature\nchoice | Condition | Good | Poor\ntext | Notes' })
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  await create('closures', { title: 'Closed today', site, start: date, end: date })
+  await create('schedules', { title: 'Daily service', site, employee, checklist, date, repeat: 'Daily' })
+  assert.equal((await owner.send({ action: 'generate' })).count, 13)
+  const work = await create('work', { title: 'Typed work', site, employee, checklist, date })
+  await owner.send({ action: 'status', id: work, status: 'In progress' })
+  await owner.send({ action: 'status', id: work, status: 'Completed', answers: [true, 'abc', 'Good', 'OK'] }, 400)
+  await owner.send({ action: 'status', id: work, status: 'Completed', answers: [true, '22.4', 'Good', 'OK'] })
+  const template = await create('inspection-templates', { title: 'Quality policy', threshold: '70', criteria: 'Surfaces | 99 | standard\nEmergency exit | 1 | critical' })
+  const data = { title: 'Quality assessment', work, template, notes: 'Reviewed in person' }
+  const assessment = await create('inspections', { ...data, results: ['pass', 'fail'] })
+  const state = async () => (await (await owner.get()).json()).entries
+  const records = await state()
+  const failed = records.find(row => row.id === assessment)
+  const correction = records.find(row => row.kind === 'corrections' && row.data.inspection === assessment)
+  assert.equal(failed.data.score, '99')
+  assert.equal(failed.status, 'Failed')
+  await owner.send({ action: 'status', id: correction.id, status: 'Ready for review' })
+  await owner.send({ action: 'status', id: correction.id, status: 'Verified' }, 400)
+  await owner.send({ action: 'create', module: 'inspections', ...data, reinspection: correction.id, results: ['pass', 'pass'] }, 400)
+  await owner.send({ action: 'provision', role: 'manager', email: 'reviewer@example.test', password })
+  await reviewer.send({ action: 'login', email: 'reviewer@example.test', password })
+  await create('inspections', { ...data, reinspection: correction.id, results: ['pass', 'pass'] }, reviewer)
+  const supply = { title: 'Microfiber cloth', unit: 'each', minimum: '1', sku: 'CLOTH' }
+  const from = await create('inventory', { ...supply, site, quantity: '10' })
+  const to = await create('inventory', { ...supply, site: destinationSite, quantity: '0' })
+  await owner.send({ action: 'transfer-stock', id: from, destination: to, quantity: 15, reason: 'Local supply' }, 400)
+  await owner.send({ action: 'transfer-stock', id: from, destination: to, quantity: 3, reason: 'Local supply' })
+  const final = await state()
+  assert.equal(final.find(row => row.id === correction.id).status, 'Verified')
+  assert.equal(final.find(row => row.id === from).data.quantity, '7')
+  assert.equal(final.find(row => row.id === to).data.quantity, '3')
+  assert.equal(final.filter(row => row.kind === 'stock-movement').length, 2)
+})
+
+
+test('payment webhook checks signatures and settles a matching invoice once', async () => {
+  const owner = client()
+  const email = 'billing-test@example.test'
+  await owner.send({ action: 'register', name: 'Billing test', email, password: 'synthetic-test-password' })
+  const local = new DatabaseSync(join(database, 'test.sqlite'))
+  const { tenant } = local.prepare('SELECT tenant FROM accounts WHERE email=?').get(email)
+  local.prepare('INSERT INTO invoices(id,tenant,plan,amount_minor,period,issued) VALUES(?,?,?,?,?,?)').run('test-invoice', tenant, 'Starter', 14900, '2026-12', new Date().toISOString())
+  local.prepare('INSERT INTO checkout_attempts(id,invoice,expires,provider) VALUES(?,?,?,?)').run('test-attempt', 'test-invoice', Date.now() / 1000 + 300, 'cs_test_123')
+  const send = (amount, valid) => {
+    const body = JSON.stringify({ type: 'checkout.session.completed', data: { object: {
+      id: 'cs_test_123', mode: 'payment', currency: 'qar', amount_total: amount, payment_status: 'paid',
+      metadata: { siteops_invoice: 'test-invoice', siteops_attempt: 'test-attempt' },
+    } } })
+    const time = Math.floor(Date.now() / 1000)
+    const digest = createHmac('sha256', valid ? 'synthetic-webhook-secret' : 'incorrect-secret').update(time + '.' + body).digest('hex')
+    return fetch(base + '/api/payment-webhook', { method: 'POST', body, headers: { 'stripe-signature': 't=' + time + ',v1=' + digest } })
+  }
+  try {
+    assert.equal((await send(14900, false)).status, 400)
+    assert.equal((await send(14901, true)).status, 200)
+    assert.equal(local.prepare("SELECT paid FROM invoices WHERE id='test-invoice'").get().paid, null)
+    assert.equal((await send(14900, true)).status, 200)
+    assert.equal((await send(14900, true)).status, 200)
+    assert.equal(local.prepare("SELECT COUNT(*) AS count FROM audit WHERE entry='test-invoice' AND action='invoice:payment-recorded'").get().count, 1)
+    const { billing } = await (await owner.get()).json()
+    assert.ok(billing.invoices.find(invoice => invoice.id === 'test-invoice').paid)
+  } finally {
+    local.close()
+  }
+})

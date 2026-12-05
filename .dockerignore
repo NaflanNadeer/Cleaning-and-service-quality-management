@@ -1,0 +1,6 @@
+.git
+.next
+.siteops
+node_modules
+.env*
+*.tsbuildinfo

@@ -1,0 +1,103 @@
+import { DatabaseSync } from 'node:sqlite'
+import { mkdirSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import type { Entry } from './catalog'
+
+const path = resolve(/* turbopackIgnore: true */ process.env.SITEOPS_DB ?? '.siteops/siteops.sqlite')
+mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+const state = globalThis as typeof globalThis & { siteopsDb?: DatabaseSync }
+export const db = state.siteopsDb ??= new DatabaseSync(path)
+db.exec(`
+  PRAGMA foreign_keys=ON;
+  PRAGMA journal_mode=WAL;
+  PRAGMA busy_timeout=5000;
+  CREATE TABLE IF NOT EXISTS tenants(id TEXT PRIMARY KEY, name TEXT NOT NULL, demo INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS accounts(
+    id TEXT PRIMARY KEY, tenant TEXT NOT NULL REFERENCES tenants(id), email TEXT NOT NULL UNIQUE,
+    password TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','manager','employee','customer')),
+    scope TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE TABLE IF NOT EXISTS subscriptions(
+    tenant TEXT PRIMARY KEY REFERENCES tenants(id), plan TEXT NOT NULL CHECK(plan IN ('Starter','Professional','Business')), trial_end INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS second_factors(
+    account TEXT PRIMARY KEY REFERENCES accounts(id), secret TEXT NOT NULL, enabled INTEGER NOT NULL, last_step INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS platform_operators(
+    account TEXT PRIMARY KEY REFERENCES accounts(id), granted TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS invoices(
+    id TEXT PRIMARY KEY, tenant TEXT NOT NULL REFERENCES tenants(id), plan TEXT NOT NULL,
+    amount_minor INTEGER NOT NULL CHECK(amount_minor>0), period TEXT NOT NULL, issued TEXT NOT NULL,
+    paid TEXT, reference TEXT, UNIQUE(tenant,period)
+  );
+  CREATE TABLE IF NOT EXISTS checkout_attempts(
+    id TEXT PRIMARY KEY, invoice TEXT NOT NULL REFERENCES invoices(id), expires INTEGER NOT NULL,
+    url TEXT, provider TEXT, closed INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS active_checkout ON checkout_attempts(invoice) WHERE closed=0;
+  CREATE TABLE IF NOT EXISTS account_links(
+    token TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id), purpose TEXT NOT NULL, expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS sessions(
+    token TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id), expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS entries(
+    tenant TEXT NOT NULL REFERENCES tenants(id), id TEXT NOT NULL, kind TEXT NOT NULL,
+    title TEXT NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL, created TEXT NOT NULL,
+    PRIMARY KEY(tenant,id)
+  );
+  CREATE INDEX IF NOT EXISTS entries_kind ON entries(tenant,kind,created);
+  CREATE TABLE IF NOT EXISTS audit(
+    tenant TEXT NOT NULL REFERENCES tenants(id), id INTEGER PRIMARY KEY, actor TEXT NOT NULL,
+    action TEXT NOT NULL, entry TEXT NOT NULL, at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS notifications(
+    account TEXT NOT NULL REFERENCES accounts(id), event_key TEXT NOT NULL,
+    message TEXT NOT NULL, created TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(account,event_key)
+  );
+  CREATE INDEX IF NOT EXISTS notifications_inbox ON notifications(account,created DESC);
+  CREATE TABLE IF NOT EXISTS occurrences(
+    tenant TEXT NOT NULL, schedule TEXT NOT NULL, date TEXT NOT NULL,
+    PRIMARY KEY(tenant,schedule,date), FOREIGN KEY(tenant,schedule) REFERENCES entries(tenant,id)
+  );
+  CREATE TABLE IF NOT EXISTS limits(key TEXT PRIMARY KEY, hits INTEGER NOT NULL, until INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS files(
+    tenant TEXT NOT NULL, id TEXT NOT NULL, entry TEXT NOT NULL, media TEXT NOT NULL, content BLOB NOT NULL,
+    PRIMARY KEY(tenant,id), FOREIGN KEY(tenant,entry) REFERENCES entries(tenant,id)
+  );
+`)
+
+type Stored = Omit<Entry, 'data'> & { data: string }
+const decode = (row: Stored): Entry => ({ ...row, data: JSON.parse(row.data) })
+export function entries(tenant: string) {
+  return (db.prepare('SELECT id,kind,title,status,data,created FROM entries WHERE tenant=? ORDER BY created DESC,id').all(tenant) as Stored[]).map(decode)
+}
+export function entry(tenant: string, id: string) {
+  const row = db.prepare('SELECT id,kind,title,status,data,created FROM entries WHERE tenant=? AND id=?').get(tenant, id) as Stored | undefined
+  return row && decode(row)
+}
+export function add(tenant: string, kind: string, title: string, status: string, data: Entry['data']) {
+  const id = randomUUID()
+  db.prepare('INSERT INTO entries VALUES(?,?,?,?,?,?,?)').run(tenant, id, kind, title, status, JSON.stringify(data), new Date().toISOString())
+  return id
+}
+export function update(tenant: string, record: Entry) {
+  db.prepare('UPDATE entries SET status=?, data=? WHERE tenant=? AND id=?').run(record.status, JSON.stringify(record.data), tenant, record.id)
+}
+export function audit(tenant: string, actor: string, action: string, object: string) {
+  db.prepare('INSERT INTO audit(tenant,actor,action,entry,at) VALUES(?,?,?,?,?)').run(tenant, actor, action, object, new Date().toISOString())
+}
+export function transaction<T>(run: () => T): T {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const result = run()
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}

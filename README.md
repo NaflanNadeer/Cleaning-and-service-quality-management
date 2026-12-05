@@ -1,0 +1,73 @@
+# Saqrih SiteOps
+
+**Every service. Verified.**
+
+Saqrih SiteOps is a cleaning operations and service quality SaaS for Qatar. This repository contains the initial runnable release and the original M0 blueprint documents.
+
+## Run locally
+
+Use Node.js 24 or later and npm.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open `http://localhost:3000` and create a workspace. Set `SITEOPS_DEMO=1` when starting the app to enable a separate, synthetic demo workspace. Demo access defaults to disabled.
+
+Start the worker in a second terminal to generate the next 14 days of recurring work and deliver scheduled reminders. The workspaces can also generate work manually through **Recurring schedules**.
+
+```sh
+npm run worker
+```
+
+The web and worker processes use the same `SITEOPS_DB` path, which defaults to `.siteops/siteops.sqlite`. Evidence is stored in the database and accessed through authenticated routes. Set `SITEOPS_PUBLIC_URL` to the canonical HTTPS URL behind a reverse proxy so QR codes point to the correct deployment.
+
+For the GitHub-to-Vercel setup, see [Deploy SiteOps with Vercel](docs/VERCEL.md).
+
+## Build and verify
+
+```sh
+npm run typecheck
+npm run build
+npm test
+npm start
+```
+
+The tests use a temporary database. The browser test defaults to Chromium at `/usr/bin/chromium`. Set `CHROMIUM_PATH` for a different executable.
+
+## Operator tools
+
+Use a persistent volume for the app and worker. The included Dockerfile packages the web process and supports running `npm run worker` in a second container with the same local persistent volume.
+
+```sh
+npm run subscriptions -- list
+npm run subscriptions -- set <workspace-id> Professional
+npm run backup -- /path/to/new-backup.sqlite
+```
+
+The plan command records a manual plan change and audit event. The backup command creates a consistent database copy including evidence, fails if the destination exists and checks SQLite integrity. Validate restores against an isolated instance before replacing a live database.
+
+## Documentation
+
+- [Implementation status](docs/IMPLEMENTATION_STATUS.md)
+- [Product requirements](docs/PRODUCT_REQUIREMENTS.md)
+- [Architecture](docs/ARCHITECTURE.md) and [technology decisions](docs/decisions/0001-platform-stack.md)
+- [Database design](docs/DATABASE_DESIGN.md)
+- [Security model](docs/SECURITY_MODEL.md) and [permissions matrix](docs/PERMISSIONS_MATRIX.md)
+- [Localization](docs/LOCALIZATION.md)
+- [Testing strategy](docs/TESTING_STRATEGY.md) and [deployment strategy](docs/DEPLOYMENT_STRATEGY.md)
+- [Milestone roadmap](docs/MILESTONE_ROADMAP.md), [risk register](docs/RISK_REGISTER.md) and [M0 report](docs/milestones/M0.md)
+
+### Account access and platform billing
+
+Workspace owners can create invitations from **Settings → Add account**. Share the resulting one-time link directly with the intended recipient. Registered users can enroll an authenticator from their profile. An operator can issue an expiring recovery link after verifying account ownership.
+
+```sh
+SITEOPS_PUBLIC_URL=https://siteops.example.com npm run recover-account -- person@example.com
+npm run platform-operator -- grant operator@example.com
+```
+
+The operator account must have an authenticator enabled. Open `/platform` after signing into that account. The console supports plan changes, monthly invoice records, and manual reconciliation of payments received elsewhere.
+
+The Arabic toggle covers sign-in, workspace navigation, dashboards, and selected report screens. Checklist templates support checkbox, text, numeric, choice and required photo fields. Weighted inspection templates can require a different manager to reinspect failed work before a correction is verified.

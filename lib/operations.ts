@@ -1,0 +1,428 @@
+import { randomBytes, randomUUID } from 'node:crypto'
+import { add, audit, db, entries, entry, transaction, update } from './db'
+import { checklistFields, inspectionCriteria, modules, qatarDate, type Entry } from './catalog'
+import { contractMetrics } from './contract-metrics'
+import { notify } from './notifications'
+import { subscription } from './subscriptions'
+import { passwordHash, type Actor } from './auth'
+
+export class Rejected extends Error {
+  constructor(message: string, public status = 400) { super(message) }
+}
+export function requireThat(condition: unknown, message = 'This action is unavailable.', status = 400): asserts condition {
+  if (!condition) throw new Rejected(message, status)
+}
+export function isManager(user: Actor) {
+  return user.role === 'owner' || user.role === 'manager'
+}
+export function visible(user: Actor, row: Entry) {
+  if (isManager(user)) return true
+  if (user.role === 'customer') {
+    if (row.kind === 'sites') return row.data.customer === user.scope
+    if (row.kind === 'service-reports') return row.data.customer === user.scope
+    if (row.kind === 'requests') return entry(user.tenant, row.data.site)?.data.customer === user.scope
+    return false
+  }
+  if (row.kind === 'sites') return entries(user.tenant).some(task => task.data.employee === user.scope && task.data.site === row.id && ['work', 'shifts', 'corrections'].includes(task.kind))
+  return ['work', 'shifts', 'corrections', 'training'].includes(row.kind) && row.data.employee === user.scope
+}
+export function accessible(user: Actor, id: string) {
+  const row = entry(user.tenant, id)
+  requireThat(row && visible(user, row), 'Record unavailable.', 404)
+  return row
+}
+function nextDay(date: string, offset: number) {
+  const value = new Date(date + 'T00:00:00Z')
+  value.setUTCDate(value.getUTCDate() + offset)
+  return value.toISOString().slice(0, 10)
+}
+function assertDate(value: string) {
+  requireThat(/^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && nextDay(value, 0) === value, 'Enter a valid date.')
+}
+export function create(user: Actor, kind: string, input: Record<string, unknown>) {
+  requireThat(isManager(user) || (user.role === 'customer' && kind === 'requests'), 'Permission denied.', 403)
+  requireThat(Object.hasOwn(modules, kind), 'Unknown module.')
+  requireThat(kind !== 'stock-movement', 'Stock movements must come from an adjustment or transfer.')
+  const module = modules[kind]
+  const data: Entry['data'] = {}
+  for (const field of module.fields) {
+    const raw = input[field.key]
+    requireThat(raw == null || typeof raw === 'string', 'Enter valid field values.')
+    const value = typeof raw === 'string' ? raw.trim() : ''
+    requireThat(value.length <= (field.type === 'textarea' ? 4000 : 250), field.label + ' is too long.')
+    if (!value && field.optional) continue
+    requireThat(value, field.label + ' is required.')
+    if (field.source) requireThat(accessible(user, value).kind === field.source, 'Invalid reference.')
+    if (field.options) requireThat(field.options.includes(value), 'Invalid selection.')
+    if (field.type === 'date') assertDate(value)
+    if (field.type === 'time') requireThat(/^([01]\d|2[0-3]):[0-5]\d$/.test(value), 'Invalid time.')
+    if (field.type === 'email') requireThat(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value), 'Invalid email.')
+    if (field.type === 'number') requireThat(/^\d{1,8}$/.test(value), 'Enter a non-negative whole number.')
+    if (field.type === 'money') requireThat(/^\d{1,8}(\.\d{1,2})?$/.test(value), 'Enter a QAR amount with up to two decimal places.')
+    data[field.key] = field.type === 'email' ? value.toLowerCase() : value
+  }
+  if (kind === 'workforce' || (kind === 'sites' && data.kind === 'Site')) requireCapacity(user, kind)
+  const title = data.title
+  delete data.title
+  let status = module.states[0]
+  if (kind === 'sites' && data.parent) requireThat(entry(user.tenant, data.parent)?.data.customer === data.customer, 'Parent must belong to the same customer.')
+  if (kind === 'closures') requireThat(data.end >= data.start, 'The last day cannot precede the first day.')
+  if (kind === 'schedules' && data.weekdays) {
+    const days = data.weekdays.split(',').map(day => day.trim())
+    requireThat(days.length <= 7 && days.every(day => /^[1-7]$/.test(day)), 'Use ISO weekdays from 1 (Monday) to 7 (Sunday), separated by commas.')
+    data.weekdays = [...new Set(days)].join(',')
+  }
+  if (kind === 'contracts') requireThat(data.end >= data.start && Number(data.target) <= 100, 'Check contract dates and SLA target.')
+  if (kind === 'checklists') {
+    data.items = checklistItems(data.items)
+    data.version = '1'
+  }
+  if (kind === 'work' || kind === 'schedules') {
+    const checklist = accessible(user, data.checklist)
+    requireThat(checklist.status === 'Published', 'Choose a published checklist.')
+    if (kind === 'work') {
+      data.items = checklist.data.items
+      data.checklistVersion = checklist.data.version ?? '1'
+    }
+  }
+  if (kind === 'inventory') status = Number(data.quantity) <= Number(data.minimum) ? 'Low stock' : 'In stock'
+  if (kind === 'inspection-templates') {
+    const criteria = inspectionCriteria(data.criteria)
+    requireThat(criteria.length > 0 && criteria.length <= 40 && criteria.every(item => item.title && item.weight > 0 && ['critical', 'standard'].includes(item.level)) && Number(data.threshold) <= 100, 'Enter 1 to 40 criteria with positive weights, a valid severity, and a passing score up to 100.')
+  }
+  if (kind === 'inspections') {
+    const work = accessible(user, data.work)
+    requireThat(work.status === 'Completed', 'Inspect completed work.')
+    if (data.template) {
+      const template = accessible(user, data.template)
+      if (input.reinspection === undefined) requireThat(template.status === 'Published', 'Choose a published inspection template.')
+      const criteria = inspectionCriteria(template.data.criteria)
+      const results = input.results
+      requireThat(Array.isArray(results) && results.length === criteria.length && results.every(result => result === 'pass' || result === 'fail'), 'Provide a result for every criterion.')
+      const earned = criteria.reduce((sum, criterion, index) => sum + (results[index] === 'pass' ? criterion.weight : 0), 0)
+      data.score = String(Math.floor(100 * earned / criteria.reduce((sum, criterion) => sum + criterion.weight, 0)))
+      data.critical = criteria.some((criterion, index) => criterion.level === 'critical' && results[index] === 'fail') ? 'Yes' : 'No'
+      data.criteria = template.data.criteria
+      data.results = JSON.stringify(results)
+      data.threshold = template.data.threshold
+    } else requireThat(data.score !== undefined && Number(data.score) <= 100 && data.critical, 'Enter a score from 0 to 100 and a critical failure result.')
+    if (input.reinspection !== undefined) {
+      requireThat(typeof input.reinspection === 'string', 'Invalid corrective action.')
+      const action = accessible(user, input.reinspection)
+      const original = action.data.inspection && accessible(user, action.data.inspection)
+      requireThat(action.kind === 'corrections' && action.status === 'Ready for review' && original && original.kind === 'inspections' && original.data.work === work.id && original.data.template && original.data.template === data.template && original.data.inspector !== user.id, 'Reinspection requires a different inspector, the original template, and a correction ready for review.')
+      data.reinspection = action.id
+    }
+    status = data.critical === 'Yes' || Number(data.score) < Number(data.threshold ?? 85) ? 'Failed' : 'Passed'
+    data.site = work.data.site
+    data.employee = work.data.employee
+    data.inspector = user.id
+  }
+  if (kind === 'maintenance') requireThat(data.next >= data.date, 'The next service cannot precede the service date.')
+  const id = add(user.tenant, kind, title, status, data)
+  if (kind === 'maintenance') {
+    const asset = accessible(user, data.asset)
+    if (!asset.data.lastService || data.date >= asset.data.lastService) {
+      asset.data.lastService = data.date
+      asset.data.date = data.next
+      update(user.tenant, asset)
+    }
+  }
+  if (kind === 'inspections' && data.reinspection) {
+    const correction = accessible(user, data.reinspection)
+    correction.data.reinspection = id
+    correction.status = status === 'Passed' ? 'Verified' : 'Open'
+    update(user.tenant, correction)
+    audit(user.tenant, user.id, 'correction:reinspected', correction.id)
+  }
+  if (kind === 'inspections' && status === 'Failed' && !data.reinspection) {
+    const correction = add(user.tenant, 'corrections', 'Rework · ' + title, 'Open', { inspection: id, site: data.site, employee: data.employee, date: nextDay(qatarDate(), 1), notes: data.notes })
+    notify(user.tenant, { role: 'employee', scope: data.employee }, 'correct:' + correction, 'You have a new corrective action: ' + title)
+  }
+  if (data.employee && ['work', 'shifts', 'corrections', 'training'].includes(kind)) {
+    notify(user.tenant, { role: 'employee', scope: data.employee }, 'assign:' + id, 'New ' + module.singular + ': ' + title)
+  }
+  if (kind === 'requests') notify(user.tenant, { role: 'management' }, 'request:' + id, 'New ' + data.priority.toLowerCase() + ' service request: ' + title)
+  audit(user.tenant, user.id, 'create:' + kind, id)
+  return id
+}
+export function transition(user: Actor, id: string, target: unknown, input: Record<string, unknown>) {
+  const row = accessible(user, id)
+  const manager = isManager(user)
+  const next = typeof target === 'string' ? target : ''
+  if (row.status === next) return
+  if (manager && next === 'Active' && (row.kind === 'workforce' || (row.kind === 'sites' && row.data.kind === 'Site'))) requireCapacity(user, row.kind)
+  const allowed: Record<string, Record<string, string[]>> = {
+    work: { Open: ['In progress'], 'In progress': ['Completed'] },
+    shifts: { Scheduled: ['Checked in', ...(manager ? ['Absent'] : [])], 'Checked in': ['Checked out'] },
+    corrections: { Open: ['Ready for review'], 'Ready for review': manager ? ['Verified', 'Open'] : [] },
+    requests: manager ? { Open: ['In review'], 'In review': ['Resolved'] } : {},
+    training: manager ? { Assigned: ['Completed'] } : {},
+  }
+  requireThat(user.role !== 'customer', 'Permission denied.', 403)
+  if (Object.hasOwn(allowed, row.kind)) requireThat(allowed[row.kind][row.status]?.includes(next), 'This status change is unavailable.')
+  else requireThat(manager && !(row.kind === 'checklists' && next === 'Published' && entries(user.tenant).some(item => item.kind === 'checklists' && item.data.previous === id)) && !['inspections', 'costs', 'inventory'].includes(row.kind) && modules[row.kind]?.states.includes(next), 'This status change is unavailable.')
+  if (row.kind === 'corrections' && next === 'Verified' && row.data.inspection) {
+    requireThat(!entry(user.tenant, row.data.inspection)?.data.template, 'A separate inspector must record a passing reinspection.')
+  }
+  if (row.kind === 'work' && next === 'Completed') {
+    const fields = checklistFields(row.data.items)
+    const answers = input.answers
+    requireThat(Array.isArray(answers) && answers.length === fields.length, 'Complete every checklist item before submitting work.')
+    fields.forEach((field, index) => {
+      const answer: unknown = answers[index]
+      if (field.type === 'check') requireThat(answer === true, 'Confirm every checklist item before completing work.')
+      else if (field.type === 'before' || field.type === 'after') requireThat(answer === true && row.data[field.type], 'Upload the required photo evidence.')
+      else if (field.type === 'choice') requireThat(typeof answer === 'string' && field.options.includes(answer), 'Select an available checklist option.')
+      else if (field.type === 'number') requireThat(typeof answer === 'string' && /^-?\d{1,9}(\.\d{1,6})?$/.test(answer), 'Enter a valid checklist number.')
+      else requireThat(typeof answer === 'string' && answer.trim() && answer.length <= 300, 'Enter a checklist response of up to 300 characters.')
+    })
+    row.data.answers = JSON.stringify(answers)
+    row.data.completedAt = new Date().toISOString()
+    row.data.completedBy = user.email
+  }
+  if (row.kind === 'shifts') row.data[next === 'Checked in' ? 'checkedIn' : next === 'Checked out' ? 'checkedOut' : 'absentAt'] = new Date().toISOString()
+  if (row.kind === 'requests' && next === 'Resolved') {
+    requireThat(typeof input.resolution === 'string' && input.resolution.trim().length > 0 && input.resolution.length <= 1000, 'Enter a resolution of up to 1000 characters.')
+    row.data.resolution = input.resolution.trim()
+  }
+  if (row.kind === 'requests' && next === 'Resolved') {
+    const location = entry(user.tenant, row.data.site)
+    if (location) notify(user.tenant, { role: 'customer', scope: location.data.customer }, 'resolved:' + id, 'Request resolved: ' + row.title)
+  }
+  if (row.kind === 'corrections' && next === 'Ready for review') {
+    notify(user.tenant, { role: 'management' }, 'review:' + id, 'Correction ready for review: ' + row.title)
+  }
+  row.status = next
+  update(user.tenant, row)
+  audit(user.tenant, user.id, 'status:' + next, id)
+}
+export function generate(user: Actor, recordAudit = true) {
+  requireThat(isManager(user), 'Permission denied.', 403)
+  let count = 0
+  const today = qatarDate()
+  const mark = db.prepare('INSERT OR IGNORE INTO occurrences VALUES(?,?,?)')
+  const rows = entries(user.tenant)
+  const closures = rows.filter(row => row.kind === 'closures' && row.status === 'Active')
+  for (const row of rows.filter(row => row.kind === 'schedules' && row.status === 'Active')) {
+    const { date, repeat, checklist, employee, site, weekdays } = row.data
+    const step = repeat === 'Weekly' ? 7 : 1
+    const template = entry(user.tenant, checklist)
+    if (template?.status !== 'Published' || entry(user.tenant, employee)?.status !== 'Active' || entry(user.tenant, site)?.status !== 'Active') continue
+    for (let offset = 0; offset < 14; offset++) {
+      const occurrence = nextDay(today, offset)
+      const days = (Date.parse(occurrence) - Date.parse(date)) / 86_400_000
+      if (weekdays && !weekdays.split(',').includes(String(new Date(occurrence + 'T00:00:00Z').getUTCDay() || 7))) continue
+      if (closures.some(closure => (!closure.data.site || closure.data.site === site) && closure.data.start <= occurrence && closure.data.end >= occurrence)) continue
+      if (days < 0 || days % step !== 0 || !mark.run(user.tenant, row.id, occurrence).changes) continue
+      const id = add(user.tenant, 'work', row.title, 'Open', { date: occurrence, site, employee, checklist, items: template.data.items, checklistVersion: template.data.version ?? '1', schedule: row.id })
+      if (occurrence === today) notify(user.tenant, { role: 'employee', scope: employee }, 'assign:' + id, 'Work scheduled today: ' + row.title)
+      count++
+    }
+  }
+  if (recordAudit || count) audit(user.tenant, user.id, 'schedule:generate:' + count, '')
+  return count
+}
+export function adjustStock(user: Actor, id: string, amount: unknown, reason: unknown) {
+  requireThat(isManager(user), 'Permission denied.', 403)
+  const row = accessible(user, id)
+  requireThat(row.kind === 'inventory' && typeof amount === 'number' && Number.isSafeInteger(amount) && amount !== 0 && Math.abs(amount) <= 1_000_000, 'Enter a valid stock adjustment.')
+  requireThat(typeof reason === 'string' && reason.trim().length > 0 && reason.length <= 250, 'Enter a reason.')
+  const quantity = Number(row.data.quantity) + amount
+  requireThat(quantity >= 0, 'Stock cannot go below zero.')
+  add(user.tenant, 'stock-movement', row.title, 'Recorded', { item: id, amount: String(amount), reason: reason.trim() })
+  row.data.quantity = String(quantity)
+  row.status = quantity <= Number(row.data.minimum) ? 'Low stock' : 'In stock'
+  update(user.tenant, row)
+  audit(user.tenant, user.id, 'stock:adjust', id)
+}
+export function rotateQr(user: Actor, id: string) {
+  requireThat(isManager(user), 'Permission denied.', 403)
+  const row = accessible(user, id)
+  requireThat(row.kind === 'sites', 'Choose a location.')
+  row.data.qr = randomBytes(24).toString('base64url')
+  update(user.tenant, row)
+  audit(user.tenant, user.id, 'qr:rotate', id)
+}
+export function seedDemo() {
+  return transaction(() => {
+    const tenant = randomUUID()
+    const id = randomUUID()
+    const email = 'demo-' + id + '@siteops.invalid'
+    db.prepare('INSERT INTO tenants VALUES(?,?,1)').run(tenant, 'Al Noor Facilities')
+    db.prepare("INSERT INTO accounts(id,tenant,email,password,role) VALUES(?,?,?,'','owner')").run(id, tenant, email)
+    const user: Actor = { id, tenant, email, role: 'owner', scope: '', name: 'Al Noor Facilities', demo: 1 }
+    const customer = create(user, 'customers', { title: 'Al Noor Properties', contact: 'Layla Hassan', email: 'layla@example.test', phone: '+974 4440 1200' })
+    const other = create(user, 'customers', { title: 'Harbour Business Group', contact: 'Omar Ali', email: 'omar@example.test' })
+    const tower = create(user, 'sites', { title: 'Al Noor Commercial Tower', customer, kind: 'Site', zone: '61', street: '810', building: '24' })
+    const otherSite = create(user, 'sites', { title: 'West Bay Business Centre', customer: other, kind: 'Site', zone: '60' })
+    const third = create(user, 'sites', { title: 'Marina Promenade', customer: other, kind: 'Site', zone: '69' })
+    const worker = create(user, 'workforce', { title: 'Aisha Malik', email: 'aisha@example.test', team: 'Team A', site: tower })
+    const worker2 = create(user, 'workforce', { title: 'Ravi Perera', email: 'ravi@example.test', team: 'Team B', site: otherSite })
+    const checklist = create(user, 'checklists', { title: 'Daily cleaning standard', items: 'Remove waste and replace liners\nClean and disinfect high-touch surfaces\nInspect the area and replenish supplies' })
+    const specs = [
+      ['Lobby morning clean', tower, worker], ['Restroom deep clean', otherSite, worker2], ['Common area inspection prep', third, worker],
+      ['Office floor sanitization', tower, worker2], ['Evening glass cleaning', otherSite, worker], ['Reception touchpoint cleaning', third, worker2],
+      ['Service corridor cleaning', tower, worker], ['Break room cleaning', otherSite, worker2],
+    ]
+    for (const [index, [title, site, employee]] of specs.entries()) {
+      const work = create(user, 'work', { title, site, employee, checklist, date: qatarDate() })
+      if ([0, 3, 5, 6, 7].includes(index)) transition(user, work, 'In progress', {})
+      if ([0, 3, 6, 7].includes(index)) {
+        transition(user, work, 'Completed', { answers: [true, true, true] })
+        create(user, 'inspections', { title: 'Quality review · ' + title, work, score: String(78 + index * 3), critical: 'No', notes: index === 0 ? 'Re-clean the entrance mat.' : 'Service evidence reviewed.' })
+      }
+    }
+    for (let age = 1; age <= 6; age++) {
+      const planned = [0, 3, 5, 3, 6, 4, 5][age]
+      for (let index = 0; index < planned; index++) {
+        const [title, site, employee] = specs[(index + age) % specs.length]
+        const historical = create(user, 'work', { title, site, employee, checklist, date: nextDay(qatarDate(), -age) })
+        if (index < planned - age % 3) {
+          transition(user, historical, 'In progress', {})
+          transition(user, historical, 'Completed', { answers: [true, true, true] })
+        }
+      }
+    }
+    create(user, 'requests', { title: 'Additional lobby service', site: tower, priority: 'Normal', details: 'Please schedule cleaning before the visitor event.' })
+    create(user, 'inventory', { title: 'Neutral floor cleaner', site: tower, unit: 'litres', quantity: '24', minimum: '8' })
+    return id
+  })
+}
+export function provision(user: Actor, input: Record<string, unknown>, invite = false) {
+  requireThat(user.role === 'owner', 'Permission denied.', 403)
+  const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : ''
+  const password = input.password
+  const role = input.role
+  const scope = typeof input.scope === 'string' ? input.scope : ''
+  requireThat(['manager', 'employee', 'customer'].some(value => value === role), 'Invalid role.')
+  requireThat(email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'Invalid email.')
+  requireThat(invite || (typeof password === 'string' && password.length >= 12 && password.length <= 128), 'Use a password of 12 to 128 characters.')
+  if (role !== 'manager') requireThat(entry(user.tenant, scope)?.kind === (role === 'employee' ? 'workforce' : 'customers'), 'Choose a valid record for account access.')
+  requireThat(!db.prepare('SELECT 1 FROM accounts WHERE email=?').get(email), 'This email is already in use.', 409)
+  const id = randomUUID()
+  db.prepare('INSERT INTO accounts(id,tenant,email,password,role,scope) VALUES(?,?,?,?,?,?)').run(id, user.tenant, email, invite ? '' : passwordHash(String(password)), String(role), role === 'manager' ? '' : scope)
+  audit(user.tenant, user.id, invite ? 'account:invite' : 'account:provision', id)
+  return id
+}
+
+export function publishReport(user: Actor, input: Record<string, unknown>) {
+  requireThat(isManager(user), 'Permission denied.', 403)
+  requireThat(subscription(user.tenant, user.demo).plan !== 'Starter', 'Publishing customer reports requires Professional or Business.', 403)
+  const { site, start, end } = input
+  requireThat(typeof site === 'string' && typeof start === 'string' && typeof end === 'string', 'Select a location and reporting period.')
+  assertDate(start)
+  assertDate(end)
+  requireThat(start <= end, 'Check the reporting dates.')
+  const location = accessible(user, site)
+  requireThat(location.kind === 'sites', 'Choose a location.')
+  const rows = entries(user.tenant)
+  const work = rows.filter(row => row.kind === 'work' && row.data.site === site && row.data.date >= start && row.data.date <= end)
+  const workIds = new Set(work.map(row => row.id))
+  const inspections = rows.filter(row => row.kind === 'inspections' && workIds.has(row.data.work))
+  const scores = inspections.map(row => Number(row.data.score))
+  const average = scores.length ? Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length) + '%' : '—'
+  const id = add(user.tenant, 'service-reports', location.title + ' · Service summary', 'Published', {
+    site, customer: location.data.customer, location: location.title, start, end,
+    scheduled: String(work.length), completed: String(work.filter(row => row.status === 'Completed').length),
+    average, inspections: String(inspections.length),
+  })
+  notify(user.tenant, { role: 'customer', scope: location.data.customer }, 'report:' + id, 'A new service report is available for ' + location.title + '.')
+  audit(user.tenant, user.id, 'report:publish', id)
+  return id
+}
+
+export function notifyUpcomingAndOverdue(user: Actor) {
+  const today = qatarDate()
+  const tomorrow = nextDay(today, 1)
+  const rows = entries(user.tenant)
+  for (const row of rows) {
+    const date = row.data.date
+    if (row.kind === 'contracts' && row.status === 'Active') {
+      const lead = nextDay(today, 30)
+      if (row.data.end <= lead && !row.data.successor) notify(user.tenant, { role: 'management' }, 'contract-renewal:' + row.id, 'Contract renewal due ' + row.data.end + ': ' + row.title)
+      const month = today.slice(0, 7)
+      const metrics = contractMetrics(row, rows, month, today)
+      if (metrics.scheduled && metrics.onTime * 100 < Number(row.data.target) * metrics.scheduled) {
+        notify(user.tenant, { role: 'management' }, 'sla-target:' + row.id + ':' + month, 'Month-to-date on-time service is below the target for ' + row.title + '.')
+      }
+    }
+    if (row.kind === 'assets' && row.status !== 'Retired' && date <= nextDay(today, 7)) {
+      notify(user.tenant, { role: 'management' }, 'asset-service:' + row.id + ':' + date, 'Equipment service due ' + date + ': ' + row.title)
+    }
+    if (row.kind === 'work' && date < today && row.status !== 'Completed') {
+      notify(user.tenant, { role: 'management' }, 'work-overdue:' + row.id, 'Overdue work order: ' + row.title)
+    }
+    if (row.kind === 'shifts' && row.status === 'Scheduled' && (date === today || date === tomorrow)) {
+      notify(user.tenant, { role: 'employee', scope: row.data.employee }, 'shift-reminder:' + row.id, 'Upcoming shift: ' + row.title + ' on ' + date)
+    }
+    if (row.kind === 'corrections' && date < today && row.status === 'Open') {
+      notify(user.tenant, { role: 'management' }, 'correction-overdue:' + row.id, 'Overdue corrective action: ' + row.title)
+    }
+  }
+}
+
+function checklistItems(raw: string) {
+  const items = raw.split('\n').map(item => item.trim()).filter(Boolean)
+  requireThat(raw.length <= 4000 && items.length >= 1 && items.length <= 60, 'Enter 1 to 60 checklist items in up to 4,000 characters.')
+  requireThat(checklistFields(items.join('\n')).every(field => field.title && (field.type !== 'choice' || (field.options.length >= 2 && field.options.length <= 10 && field.options.every(Boolean) && new Set(field.options).size === field.options.length))), 'Each checklist field must have a title. Choice fields need 2 to 10 unique options.')
+  return items.join('\n')
+}
+export function reviseChecklist(user: Actor, id: string, items: unknown) {
+  requireThat(isManager(user), 'Permission denied.', 403)
+  const template = accessible(user, id)
+  requireThat(template.kind === 'checklists' && template.status === 'Published' && typeof items === 'string', 'Choose a published checklist.')
+  const normalized = checklistItems(items)
+  if (normalized === template.data.items) return template.id
+  const version = String(Number(template.data.version ?? '1') + 1)
+  const next = add(user.tenant, 'checklists', template.title, 'Published', { items: normalized, version, previous: template.id })
+  template.status = 'Archived'
+  update(user.tenant, template)
+  for (const schedule of entries(user.tenant).filter(row => row.kind === 'schedules' && row.data.checklist === template.id)) {
+    schedule.data.checklist = next
+    update(user.tenant, schedule)
+  }
+  audit(user.tenant, user.id, 'checklist:publish-version:' + version, next)
+  return next
+}
+
+function requireCapacity(user: Actor, kind: 'sites' | 'workforce') {
+  const plan = subscription(user.tenant, user.demo)
+  const row = db.prepare(`
+    SELECT COUNT(*) AS count FROM entries WHERE tenant=? AND kind=? AND status='Active'
+    AND (kind='workforce' OR json_extract(data,'$.kind')='Site')
+  `).get(user.tenant, kind) as { count: number }
+  const limit = kind === 'sites' ? plan.sites : plan.employees
+  requireThat(row.count < limit, 'Your plan has reached its ' + (kind === 'sites' ? 'site' : 'employee') + ' limit.', 409)
+}
+
+export function transferStock(user: Actor, id: string, destination: unknown, quantity: unknown, reason: unknown) {
+  requireThat(typeof destination === 'string' && id !== destination && typeof quantity === 'number' && quantity > 0, 'Choose a destination and a positive quantity.')
+  const from = accessible(user, id)
+  const to = accessible(user, destination)
+  requireThat(from.kind === 'inventory' && to.kind === 'inventory' && from.data.sku && from.data.sku === to.data.sku && from.data.unit === to.data.unit, 'Transfers require matching stock codes and units.')
+  requireThat(typeof reason === 'string' && reason.trim() && reason.length <= 140, 'Enter a transfer reason.')
+  const tracking = randomUUID()
+  const note = 'Transfer ' + tracking + ': ' + reason.trim()
+  adjustStock(user, id, -quantity, note)
+  adjustStock(user, destination, quantity, note)
+}
+
+export function renewContract(user: Actor, id: string, input: Record<string, unknown>) {
+  requireThat(isManager(user), 'Permission denied.', 403)
+  const old = accessible(user, id)
+  requireThat(old.kind === 'contracts' && ['Active', 'Expired'].includes(old.status) && !old.data.successor, 'Choose a contract eligible for renewal.')
+  requireThat(typeof input.start === 'string' && input.start > old.data.end, 'Start the renewal after the previous contract ends.')
+  const nextId = create(user, 'contracts', {
+    ...old.data, title: old.title, start: input.start, end: input.end,
+    amount: input.amount, target: input.target, scope: input.scope,
+  })
+  const next = accessible(user, nextId)
+  next.data.previous = old.id
+  next.data.version = String(Number(old.data.version ?? '1') + 1)
+  old.data.successor = nextId
+  update(user.tenant, old)
+  update(user.tenant, next)
+  audit(user.tenant, user.id, 'contract:renew', nextId)
+  return nextId
+}

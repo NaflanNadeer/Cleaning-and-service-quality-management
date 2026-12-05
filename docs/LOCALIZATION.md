@@ -1,0 +1,7 @@
+# Qatar localization
+
+Ship English and Arabic together. Resolve the locale from explicit user choice, saved preference and tenant default. Set document language and direction and use CSS logical properties, accessible forms and tested Arabic fonts. Isolate mixed-direction user data, phone numbers and identifiers. Mirror directional icons where appropriate. Localize messages, validation, notifications, date and number formatting, exports and printable QR labels. Keep message keys stable and validate translation coverage in CI. Prepare Hindi, Urdu, Bengali, Nepali, Tamil, Sinhala and Malayalam locale catalogs.
+
+Default to Asia/Qatar and QAR. Store UTC instants and preserve zone, local date and wall-clock intent for scheduling. Format monetary values from exact minor units. Store structured address fields for zone, street and building alongside address lines and localized text. Accept Qatar +974 numbers and normalize phone data to E.164. Use configurable working weeks, tenant-managed holidays and effective-dated seasonal calendars. Review any Qatar-specific labor or regulatory assumptions before representing them as product behavior.
+
+Verify Arabic shaping, RTL navigation, keyboard flow and mixed-script layout on mobile, desktop and generated PDFs. Store original user text and define per-field language handling for customer names, task instructions and translated checklist content.

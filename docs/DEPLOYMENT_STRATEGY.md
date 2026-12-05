@@ -1,0 +1,7 @@
+# Deployment and recovery
+
+Package web and worker processes as Docker-compatible services. Run local SQLite and private files on writable persistent storage with foreign keys enabled. A small controlled deployment may use SQLite after concurrency and restore tests. Keep SQLite on local disk and avoid writable ephemeral serverless storage. Use PostgreSQL and private object storage for horizontally scaled production. Separate development, test, staging and production data and credentials.
+
+Release with versioned images, environment-managed secrets, TLS, health checks, structured logs, and metrics for job lag, failures, database saturation, upload storage and backup age. Use forward-compatible schema changes and exercise rollback or roll-forward on staging before release. Keep worker concurrency bounded.
+
+Back up SQLite using its consistent backup API or an equivalent coordinated snapshot. For PostgreSQL use managed backups plus point-in-time recovery where available. Pair database recovery points with evidence object versions and manifests. Encrypt copies, restrict access and store copies outside the primary failure domain. Define recovery point, recovery time and retention targets before pilot. Restore to an isolated environment and verify membership isolation, historical records, checksums and file links before measuring recovery time. Suppress external delivery during drills. Establish commercial capacity, region and incident response ownership before launch.

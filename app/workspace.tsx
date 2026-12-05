@@ -1,0 +1,453 @@
+'use client'
+
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, Building2, CalendarDays, CalendarRange, ChartNoAxesCombined, Check, ChevronDown, CircleCheck, ClipboardCheck, ClipboardList, Clock3, FileCheck2, GraduationCap, LayoutGrid, LogOut, MapPin, Menu, Package, Plus, QrCode, Search, Settings, Shield, Sparkles, TriangleAlert, UsersRound, Wallet, Wrench, X, MessageSquare, ListChecks, LocateFixed, Layers3 } from 'lucide-react'
+import { clearCompletions, pendingCompletions, queueCompletion, removeCompletion } from '../lib/offline'
+import { contractMetrics, minorUnits as toMinor } from '../lib/contract-metrics'
+import { translate, type Locale } from '../lib/locale'
+import { checklistFields, inspectionCriteria, modules, sections, qatarDate, type Entry } from '../lib/catalog'
+
+const icons = { overview: LayoutGrid, work: ClipboardList, sites: Building2, customers: UsersRound, workforce: UsersRound, shifts: CalendarDays, contracts: FileCheck2, services: ClipboardList, checklists: ListChecks, schedules: CalendarRange, inspections: ClipboardCheck, corrections: LocateFixed, requests: MessageSquare, inventory: Package, assets: Wrench, safety: Shield, training: GraduationCap, costs: Wallet, reports: ChartNoAxesCombined, 'service-reports': FileCheck2, settings: Settings }
+type Snapshot = {
+  user: { id: string; mfa: boolean; name: string; role: string; email: string; demo: boolean }
+  entries: Entry[]
+  accounts: { id: string; email: string; role: string; active: number; pending: number }[]
+  events: { action: string; entry: string; at: string }[]
+  notifications: { id: string; message: string; created: string; read: number }[]
+  billing?: { checkout: boolean; invoices: { id: string; plan: string; amount: number; period: string; paid: string | null }[] }
+  scopedSite?: string
+  subscription?: { plan: string; monthlyQar: number; sites: number; employees: number; trial: boolean; trialEnd: number | null }
+}
+type Payload = Record<string, unknown> | FormData
+const endpoint = '/api/siteops'
+const formValues = (form: HTMLFormElement) => Object.fromEntries(new FormData(form))
+const label = (key: string) => modules[key]?.label ?? ({ overview: 'Overview', reports: 'Reports', 'service-reports': 'Service reports', settings: 'Settings' }[key] || key)
+const displayDate = (date: string) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Qatar', month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(date))
+const currency = (amount: number) => new Intl.NumberFormat('en-QA', { style: 'currency', currency: 'QAR' }).format(amount)
+class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message) }
+}
+async function api(payload: Payload) {
+  const response = await fetch(endpoint, { method: 'POST', ...(payload instanceof FormData ? { body: payload } : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }) })
+  const result = await response.json()
+  if (!response.ok) throw new ApiError(result.error, response.status)
+  return result
+}
+function Brand() {
+  return <div className="brand"><div className="brand-icon"><Layers3 size={22} strokeWidth={2.5} /></div><div><strong>SiteOps<span>.</span></strong><small>BY SAQRIH</small></div></div>
+}
+function Badge({ value, locale = 'en' }: { value: string; locale?: Locale }) {
+  const tone = ['Completed', 'Passed', 'Active', 'Verified', 'In stock', 'Resolved', 'Published'].includes(value) ? 'green' : ['Failed', 'Low stock', 'Urgent', 'Absent'].includes(value) ? 'red' : ['In progress', 'In review', 'Ready for review', 'Under review'].includes(value) ? 'amber' : 'neutral'
+  return <span className={'badge ' + tone}><i />{translate(locale, value)}</span>
+}
+export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
+  const [snapshot, setSnapshot] = useState<Snapshot>()
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [page, setPage] = useState('overview')
+  const [register, setRegister] = useState(false)
+  const [mobile, setMobile] = useState(false)
+  const [search, setSearch] = useState('')
+  const [status, setStatus] = useState('')
+  const [locale, setLocale] = useState<Locale>('en')
+  const t = (text: string) => translate(locale, text)
+  const localLabel = (key: string) => t(label(key))
+  function changeLocale() {
+    const next = locale === 'en' ? 'ar' : 'en'
+    setLocale(next)
+    localStorage.setItem('siteops-locale', next)
+  }
+  useEffect(() => {
+    if (localStorage.getItem('siteops-locale') === 'ar') setLocale('ar')
+  }, [])
+  useEffect(() => {
+    document.documentElement.lang = locale
+    document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr'
+  }, [locale])
+  const localeButton = <button className="button secondary locale-button" onClick={changeLocale} type="button" lang={locale === 'en' ? 'ar' : 'en'}>{locale === 'en' ? 'العربية' : 'English'}</button>
+  const [accountLink, setAccountLink] = useState<{ token: string; purpose: string }>()
+  const [invitation, setInvitation] = useState('')
+  const [totpSecret, setTotpSecret] = useState('')
+  const [needsCode, setNeedsCode] = useState(false)
+  const [inspectionTemplate, setInspectionTemplate] = useState('')
+  const [reinspection, setReinspection] = useState<Entry>()
+  const [dialog, setDialog] = useState<string>()
+  const [selected, setSelected] = useState<string>()
+  const [period, setPeriod] = useState(7)
+  const [selectionRole, setSelectionRole] = useState('employee')
+  const [newQr, setNewQr] = useState(0)
+  const [reportMonth, setReportMonth] = useState(qatarDate().slice(0, 7))
+  const [siteFilter, setSiteFilter] = useState('')
+  const [pendingIds, setPendingIds] = useState<string[]>([])
+  const syncing = useRef(false)
+
+  function apply(next: Snapshot) {
+    setSnapshot(next)
+    if (next.scopedSite) {
+      setSiteFilter(next.scopedSite)
+      setPage(next.user.role === 'customer' ? 'sites' : 'work')
+    }
+  }
+  async function load(useLocation = true) {
+    const location = useLocation && new URLSearchParams(window.location.search).get('location')
+    const response = await fetch(endpoint + (location ? '?location=' + encodeURIComponent(location) : ''), { cache: 'no-store' })
+    if (response.status === 401) { setSnapshot(undefined); return false }
+    if (!response.ok) {
+      if (location && response.status === 404) {
+        setNotice((await response.json()).error)
+        return load(false)
+      }
+      throw new Error('Unable to load your workspace.')
+    }
+    apply(await response.json())
+    return true
+  }
+  useEffect(() => {
+    let cancelled = false
+    async function boot() {
+      try {
+        const billingReturn = new URLSearchParams(window.location.search).get('billing')
+        if (billingReturn === 'submitted' || billingReturn === 'cancelled') {
+          setPage('settings')
+          setNotice(billingReturn === 'submitted' ? 'Checkout submitted. Payment status updates after provider confirmation.' : 'Checkout cancelled.')
+        }
+        const fragment = new URLSearchParams(window.location.hash.slice(1))
+        for (const purpose of ['invite', 'reset']) {
+          const token = fragment.get(purpose)
+          if (token) {
+            setAccountLink({ token, purpose })
+            window.history.replaceState({}, '', window.location.pathname + window.location.search)
+            return
+          }
+        }
+        const signedIn = await load()
+        if (!signedIn && !cancelled && demoEnabled && new URLSearchParams(window.location.search).get('demo') === '1') {
+          window.history.replaceState({}, '', '/')
+          await api({ action: 'demo' })
+          await load()
+        }
+      } catch (failure) { if (!cancelled) setError((failure as Error).message) }
+      finally { if (!cancelled) setLoading(false) }
+    }
+    void boot()
+    return () => { cancelled = true }
+    // The URL and session are read when the workspace first opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demoEnabled])
+  const accountId = snapshot?.user.id
+  useEffect(() => {
+    if (!accountId || typeof indexedDB === 'undefined') return
+    const account = accountId
+    let cancelled = false
+    async function sync() {
+      if (syncing.current) return
+      syncing.current = true
+      try {
+        const records = await pendingCompletions(account)
+        if (cancelled) return
+        setPendingIds(records.map(record => record.id))
+        if (!navigator.onLine || !records.length) return
+        let sent = 0
+        let rejected = 0
+        for (const record of records) {
+          if (cancelled) return
+          try {
+            await api({ action: 'status', status: 'Completed', id: record.id, account, answers: record.answers })
+            await removeCompletion(record.key)
+            sent++
+          } catch (error) {
+            if (!(error instanceof ApiError) || ![400, 403, 404].includes(error.status)) break
+            await removeCompletion(record.key)
+            rejected++
+          }
+        }
+        if (cancelled) return
+        setPendingIds((await pendingCompletions(account)).map(record => record.id))
+        if (sent || rejected) {
+          await load()
+          setNotice([sent ? sent + ' offline completion(s) synced.' : '', rejected ? rejected + ' completion(s) were rejected. Review the affected work orders.' : ''].filter(Boolean).join(' '))
+        }
+      } catch {
+        if (!cancelled) setNotice('Offline completions could not be loaded from this device.')
+      } finally { syncing.current = false }
+    }
+    void sync()
+    window.addEventListener('online', sync)
+    return () => { cancelled = true; window.removeEventListener('online', sync) }
+    // Each replay is bound to the account that originally queued it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountId])
+
+  async function run(payload: Payload, done?: (result: Record<string, unknown>) => void, message = 'Changes saved.') {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await api(payload)
+      if (!(payload instanceof FormData) && payload.action === 'logout') {
+        if (accountId) {
+          try { await clearCompletions(accountId) } catch { /* Storage may be disabled. */ }
+        }
+        setPendingIds([])
+        setSnapshot(undefined)
+        setDialog(undefined)
+        setSelected(undefined)
+        navigate('overview')
+      } else await load()
+      done?.(result)
+      if (message) setNotice(message)
+    } catch (failure) {
+      if (!(payload instanceof FormData) && payload.action === 'status' && payload.status === 'Completed' && payload.account === accountId && accountId && typeof payload.id === 'string' && Array.isArray(payload.answers) && failure instanceof TypeError && !navigator.onLine) {
+        try {
+          await queueCompletion(accountId, payload.id, payload.answers)
+          setPendingIds(items => [...new Set([...items, payload.id as string])])
+          setNotice('Completion saved on this device. It will sync when you reconnect.')
+        } catch { setError('Could not save this completion offline. Keep this page open and try again when connected.') }
+      } else {
+        const message = (failure as Error).message
+        if (!(payload instanceof FormData) && payload.action === 'login' && message.includes('authenticator code')) setNeedsCode(true)
+        setError(message)
+      }
+    } finally { setBusy(false) }
+  }
+  function navigate(key: string) {
+    setPage(key)
+    setSearch('')
+    setStatus('')
+    setSiteFilter('')
+    setSelected(undefined)
+    setMobile(false)
+    setError('')
+    setNotice('')
+    window.scrollTo(0, 0)
+  }
+  function showInvitation(result: Record<string, unknown>) {
+    const url = new URL('/', window.location.origin)
+    url.hash = 'invite=' + result.token
+    setInvitation(url.href)
+    setDialog('invitation')
+  }
+  function open(key: string) {
+    setTotpSecret('')
+    setInspectionTemplate('')
+    setReinspection(undefined)
+    setError('')
+    setNotice('')
+    setDialog(key)
+  }
+  if (loading) return <div className="loading"><Brand /><p>{t('Loading workspace…')}</p></div>
+  if (accountLink) return <div className="auth"><aside className="auth-story"><Brand /></aside><main className="auth-main"><div className="auth-card">
+    <h1>{accountLink.purpose === 'invite' ? 'Accept your invitation' : 'Reset your password'}</h1>
+    <form className="form" onSubmit={event => {
+      event.preventDefault()
+      void run({ action: 'redeem-link', ...accountLink, ...formValues(event.currentTarget) }, () => setAccountLink(undefined), 'Password saved. Sign in with your new password.')
+    }}><label>New password<input name="password" required type="password" minLength={12} maxLength={128} autoComplete="new-password" /></label>
+    {error && <div role="alert" className="alert">{error}</div>}
+    <button className="button primary" disabled={busy}>Save password</button></form>
+  </div></main></div>
+  if (!snapshot) return <div className="auth">
+    <aside className="auth-story"><Brand /><div><span className="eyebrow">CLEANING OPERATIONS SOFTWARE</span><h1>{t('Every service.')}<br /><em>{t('Verified.')}</em></h1><p>Plan work, verify service quality, and keep customers informed from one workspace.</p></div><span>Designed for Qatar · Asia/Qatar · QAR</span></aside>
+    <main className="auth-main"><div className="auth-card">{localeButton}<h1>{t(register ? 'Create a workspace' : 'Welcome to SiteOps')}</h1><p>{t(register ? 'Set up your company’s operations workspace.' : 'Sign in to your cleaning operations workspace.')}</p>
+      <form className="form" onSubmit={event => { event.preventDefault(); void run({ action: register ? 'register' : 'login', ...formValues(event.currentTarget) }, undefined, '') }}>
+        {register && <label>{t('Company name')}<input name="name" required minLength={2} maxLength={100} autoComplete="organization" /></label>}
+        <label>{t('Email address')}<input required type="email" name="email" autoComplete="email" maxLength={254} /></label>
+        <label>{t('Password')}<input required type="password" name="password" minLength={register ? 12 : undefined} maxLength={128} autoComplete={register ? 'new-password' : 'current-password'} /></label>
+        {!register && needsCode && <label>{t('Authenticator code')}<input name="code" inputMode="numeric" pattern="[0-9]{6}" required autoComplete="one-time-code" /></label>}
+        {notice && <div className="notice" role="status">{notice}</div>}
+        {error && <div className="alert" role="alert">{error}</div>}
+        <button className="button primary" disabled={busy}>{t(register ? 'Create workspace' : 'Sign in')} <ArrowRight size={17} /></button>
+      </form>
+      <button className="text-button" onClick={() => { setRegister(!register); setError('') }}>{t(register ? 'Already have an account? Sign in' : 'New to SiteOps? Create a workspace')}</button>
+      {demoEnabled && <button className="button secondary demo-button" disabled={busy} onClick={() => void run({ action: 'demo' }, undefined, '')}><Sparkles size={16} /> Explore demo workspace</button>}
+    </div></main>
+  </div>
+
+  const { entries, user, accounts, events, notifications, subscription, billing } = snapshot
+  const rows = (kind: string) => entries.filter(row => row.kind === kind)
+  const named = (id: string) => entries.find(row => row.id === id)?.title ?? '—'
+  const manager = user.role === 'owner' || user.role === 'manager'
+  const allowed = manager ? undefined : user.role === 'customer' ? ['overview', 'sites', 'requests', 'service-reports'] : ['overview', 'work', 'sites', 'shifts', 'corrections', 'training']
+  const current = allowed && !allowed.includes(page) ? 'overview' : page
+  const module = modules[current]
+  const work = rows('work')
+  const today = qatarDate()
+  const todayWork = work.filter(row => row.data.date === today)
+  const completed = todayWork.filter(row => row.status === 'Completed').length
+  const openActions = rows('corrections').filter(row => row.status !== 'Verified').length
+  const inspections = rows('inspections')
+  const average = inspections.length ? Math.round(inspections.reduce((sum, row) => sum + Number(row.data.score), 0) / inspections.length) : null
+  const sites = rows('sites').filter(row => row.status === 'Active')
+  const shown = rows(current).filter(row => (!siteFilter || (current === 'sites' ? row.id : row.data.site) === siteFilter) && (!status || row.status === status) && (!search || [row.title, row.status, ...Object.values(row.data).map(value => named(value) === '—' ? value : named(value))].join(' ').toLowerCase().includes(search.toLowerCase())))
+  const record = entries.find(row => row.id === selected)
+  const canCreate = (manager && current !== 'stock-movement') || (user.role === 'customer' && current === 'requests')
+
+  function createForm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    const results = fields.getAll('criterion')
+    fields.delete('criterion')
+    void run({ action: 'create', module: dialog, ...Object.fromEntries(fields), ...(inspectionTemplate ? { results, template: inspectionTemplate } : {}), ...(reinspection ? { reinspection: reinspection.id, work: reinspection.data.work } : {}) }, result => {
+      setDialog(undefined)
+      if (typeof result.id === 'string') setSelected(result.id)
+    })
+  }
+  function openRecord(row: Entry) {
+    navigate(row.kind)
+    setSelected(row.id)
+  }
+  function reportChart() {
+    const days = Array.from({ length: period }, (_, index) => {
+      const date = new Date(today + 'T00:00:00Z')
+      date.setUTCDate(date.getUTCDate() + index - period + 1)
+      const key = date.toISOString().slice(0, 10)
+      const scheduled = work.filter(row => row.data.date === key)
+      return { key, name: new Intl.DateTimeFormat('en', { weekday: 'short', timeZone: 'UTC' }).format(date), total: scheduled.length, done: scheduled.filter(row => row.status === 'Completed').length }
+    })
+    const max = Math.max(4, ...days.map(day => day.total))
+    return <div className="chart">
+      <div className="chart-ticks">{[1, .75, .5, .25, 0].map(fraction => <span key={fraction}>{Math.round(max * fraction)}</span>)}</div>
+      <div className="chart-grid">{[0, 1, 2, 3, 4].map(line => <i key={line} />)}</div>
+      <div className="chart-columns">{days.map(day => <div className="chart-column" key={day.key} title={day.key + ' · ' + day.done + ' of ' + day.total + ' completed'}><div className="chart-bars"><span style={{ height: day.total / max * 100 + '%' }} /><span style={{ height: day.done / max * 100 + '%' }} /></div><small>{period === 7 ? day.name : day.key.slice(-2)}</small></div>)}</div>
+    </div>
+  }
+  function table(items: Entry[], overview = false) {
+    return items.length ? <div className="table-scroll"><table><thead><tr><th>{overview ? 'Work order' : 'Name'}</th><th>{t('Location / details')}</th><th>{t('Status')}</th><th>{overview ? 'Due date' : 'Created'}</th><th aria-label="Open record" /></tr></thead><tbody>
+      {items.map(row => <tr key={row.id}><td><button className="table-name" onClick={() => openRecord(row)}><span className="row-icon">{overview ? <ClipboardList size={17} /> : <Layers3 size={16} />}</span>{row.title}</button></td><td>{row.data.site ? named(row.data.site) : row.data.customer ? named(row.data.customer) : row.data.kind || row.data.team || row.data.contact || '—'}</td><td><Badge locale={locale} value={pendingIds.includes(row.id) ? 'Pending sync' : row.status} /></td><td>{displayDate(overview ? row.data.date : row.created)}</td><td><button className="icon-button" aria-label={'Open ' + row.title} onClick={() => openRecord(row)}><ArrowUpRight size={16} /></button></td></tr>)}
+    </tbody></table></div> : <div className="empty"><ClipboardList size={26} /><strong>{t('No records found')}</strong><span>{search || status ? 'Try a different search or filter.' : 'Records will appear here as they are added.'}</span></div>
+  }
+  const stats = [
+    { name: 'Active locations', value: String(sites.length), hint: 'Across your workspace', icon: Building2, tone: 'mint', page: 'sites' },
+    { name: 'Work orders today', value: String(todayWork.length), hint: completed + ' completed today', icon: ClipboardList, tone: 'lime', page: 'work' },
+    { name: 'Quality score', value: average === null ? '—' : average + '%', hint: 'Average inspection score', icon: CircleCheck, tone: 'blue', page: 'inspections' },
+    { name: 'Open corrections', value: String(openActions), hint: 'Awaiting resolution', icon: TriangleAlert, tone: 'sand', page: 'corrections' },
+  ]
+  function recordActions(row: Entry): ReactNode {
+    const pending = pendingIds.includes(row.id)
+    const originalInspection = row.data.inspection ? entries.find(item => item.kind === 'inspections' && item.id === row.data.inspection) : undefined
+    const needsReinspection = !!originalInspection?.data.template
+
+    const next = pending ? undefined : row.kind === 'work' ? { Open: 'In progress', 'In progress': 'Completed' }[row.status]
+      : row.kind === 'shifts' ? { Scheduled: 'Checked in', 'Checked in': 'Checked out' }[row.status]
+      : row.kind === 'corrections' ? { Open: 'Ready for review', 'Ready for review': manager && !needsReinspection ? 'Verified' : undefined }[row.status]
+      : row.kind === 'requests' && manager ? { Open: 'In review', 'In review': 'Resolved' }[row.status]
+      : row.kind === 'training' && manager && row.status === 'Assigned' ? 'Completed' : undefined
+    const actionName = next ? ({ 'In progress': 'Start work', Completed: row.kind === 'work' ? 'Complete work' : 'Mark completed', 'Checked in': 'Check in', 'Checked out': 'Check out', 'Ready for review': 'Submit for review', Verified: 'Verify correction', 'In review': 'Start review', Resolved: 'Resolve request' }[next] || next) : ''
+    return <>
+      {manager && needsReinspection && row.status === 'Ready for review' && originalInspection?.data.inspector !== user.id && <button className="button primary" onClick={() => {
+        setReinspection({ ...row, data: { ...row.data, work: originalInspection!.data.work } })
+        setInspectionTemplate(originalInspection!.data.template)
+        setDialog('inspections')
+      }}>Record independent reinspection</button>}
+      {pending && <div className="notice" role="status"><Clock3 size={16} /> Completion pending sync</div>}
+      {next && <form className="form action-form" onSubmit={event => {
+        event.preventDefault()
+        const data = new FormData(event.currentTarget)
+        void run({ action: 'status', id: row.id, status: next, account: user.id, answers: row.kind === 'work' && next === 'Completed' ? checklistFields(row.data.items).map((field, index) => {
+          const value = data.get('answer-' + index)
+          return ['check', 'before', 'after'].includes(field.type) ? value === 'on' : String(value ?? '')
+        }) : [], resolution: data.get('resolution') })
+      }}>
+        {row.kind === 'work' && next === 'Completed' && checklistFields(row.data.items).map((field, index) => {
+          const key = 'answer-' + index
+          if (['check', 'before', 'after'].includes(field.type)) return <label className="check-label" key={key}><input name={key} type="checkbox" required disabled={field.type !== 'check' && !row.data[field.type]} />{field.title}{field.type !== 'check' && !row.data[field.type] ? ' · Upload ' + field.type + ' photo first' : ''}</label>
+          return <label key={key}>{field.title}{field.type === 'choice' ? <select name={key} required defaultValue=""><option value="">Choose an option</option>{field.options.map(option => <option key={option}>{option}</option>)}</select> : <input name={key} type={field.type === 'number' ? 'number' : 'text'} step={field.type === 'number' ? 'any' : undefined} required maxLength={300} />}</label>
+        })}
+        {next === 'Resolved' && <label>Resolution<textarea required maxLength={1000} name="resolution" /></label>}
+        <button className="button primary" disabled={busy}><Check size={16} />{actionName}</button>
+      </form>}
+      {manager && row.kind === 'corrections' && row.status === 'Ready for review' && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'Open' })}>Reopen correction</button>}
+      {manager && row.kind === 'shifts' && row.status === 'Scheduled' && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'status', id: row.id, status: 'Absent' })}>Mark absent</button>}
+      {manager && ['customers','sites','workforce','contracts','services','closures','suppliers','inspection-templates','safety-documents','checklists','schedules','assets','safety'].includes(row.kind) && <label className="status-editor">Change status<select value={row.status} disabled={busy} onChange={event => void run({ action: 'status', id: row.id, status: event.target.value })}>{modules[row.kind].states.map(value => <option key={value}>{value}</option>)}</select></label>}
+      {row.kind === 'work' && row.status === 'Completed' && row.data.answers && <div className="action-form"><h3>Checklist responses</h3><dl className="record-data">{checklistFields(row.data.items).map((field, index) => {
+        const value: unknown = JSON.parse(row.data.answers)[index]
+        return <div key={index}><dt>{field.title}</dt><dd>{value === true ? 'Confirmed' : String(value ?? '')}</dd></div>
+      })}</dl></div>}
+      {manager && row.kind === 'checklists' && row.status === 'Published' && <form className="form action-form" onSubmit={event => { event.preventDefault(); const values = formValues(event.currentTarget); void run({ action: 'revise-checklist', id: row.id, items: values.items }, result => { if (typeof result.id === 'string') setSelected(result.id) }, 'Checklist version saved.') }}><label>Revise checklist items<textarea name="items" required maxLength={4000} defaultValue={row.data.items} /></label><button className="button secondary" disabled={busy}>Publish new version</button></form>}
+      {manager && row.kind === 'inventory' && <form className="form action-form" onSubmit={event => { event.preventDefault(); const values = formValues(event.currentTarget); void run({ action: 'stock', id: row.id, amount: Number(values.units), reason: values.reason }) }}><label>Quantity adjustment<input required type="number" name="units" placeholder="e.g. −3 or 10" /></label><label>Reason<input required name="reason" maxLength={250} /></label><button className="button primary" disabled={busy}>Record movement</button></form>}
+      {manager && row.kind === 'contracts' && ['Active','Expired'].includes(row.status) && !row.data.successor && <form className="form action-form" onSubmit={event => {
+        event.preventDefault()
+        void run({ action: 'renew-contract', id: row.id, ...formValues(event.currentTarget) }, result => { if (typeof result.id === 'string') setSelected(result.id) }, 'Renewal draft created.')
+      }}><h3>Renew contract</h3><label>Effective date<input type="date" name="start" min={row.data.end} required /></label><label>Renewal date<input type="date" name="end" required /></label><label>Monthly value (QAR)<input name="amount" inputMode="decimal" defaultValue={row.data.amount} required /></label><label>SLA target (%)<input name="target" type="number" min={0} max={100} defaultValue={row.data.target} required /></label><label>Service scope<input name="scope" maxLength={250} defaultValue={row.data.scope} required /></label><button className="button secondary" disabled={busy}>Create renewal draft</button></form>}
+      {manager && row.kind === 'inventory' && row.data.sku && rows('inventory').some(item => item.id !== row.id && item.data.sku === row.data.sku && item.data.unit === row.data.unit) && <form className="form action-form" onSubmit={event => {
+        event.preventDefault()
+        const form = formValues(event.currentTarget)
+        void run({ action: 'transfer-stock', id: row.id, ...form, quantity: Number(form.quantity) })
+      }}><h3>Transfer stock</h3><label>Destination<select name="destination" required defaultValue=""><option value="">Select destination</option>{rows('inventory').filter(item => item.id !== row.id && item.data.sku === row.data.sku && item.data.unit === row.data.unit).map(item => <option key={item.id} value={item.id}>{item.title} · {named(item.data.site)}</option>)}</select></label><label>Quantity<input name="quantity" type="number" min={1} required /></label><label>Reason<input name="reason" required maxLength={140} /></label><button className="button secondary" disabled={busy}>Transfer</button></form>}
+      {manager && row.kind === 'sites' && <div className="qr-section"><div className="panel-heading"><div><h3>Location QR</h3><p>Open assigned work at this location.</p></div><QrCode size={20} /></div>{row.data.hasQr && <a href={endpoint + '?qr=' + row.id + '&v=' + newQr} target="_blank" rel="noreferrer" className="qr-image"><img alt="Printable location QR code" src={endpoint + '?qr=' + row.id + '&v=' + newQr} width={136} height={136} /></a>}<button className="button secondary" disabled={busy} onClick={() => void run({ action: 'qr', id: row.id }, () => setNewQr(value => value + 1), row.data.hasQr ? 'The old code has been revoked.' : 'Location QR generated.')}>{row.data.hasQr ? 'Rotate QR code' : 'Generate QR code'}</button></div>}
+      {row.kind === 'work' && <div className="evidence"><h3>Photo evidence</h3>{['before', 'after'].map(phase => <div key={phase} className="evidence-item"><span>{phase === 'before' ? 'Before' : 'After'}</span>{row.data[phase] && <a href={endpoint + '?file=' + row.data[phase]} target="_blank" rel="noreferrer">View photo <ArrowUpRight size={13} /></a>}{row.status !== 'Completed' && <label className="upload">{row.data[phase] ? 'Replace' : 'Upload'}<input type="file" accept="image/jpeg,image/png" disabled={busy} onChange={event => { const file = event.target.files?.[0]; if (!file) return; const form = new FormData(); form.set('id', row.id); form.set('phase', phase); form.set('file', file); void run(form); event.currentTarget.value = '' }} /></label>}</div>)}</div>}
+    </>
+  }
+
+  return <div className="shell">
+    {mobile && <button aria-label={t('Close navigation')} className="scrim" onClick={() => setMobile(false)} />}
+    <aside className={'sidebar ' + (mobile ? 'expanded' : '')}>
+      <Brand />
+      <div className="workspace-switch"><span className="workspace-avatar">{user.name.trim().charAt(0)}</span><div><strong>{user.name}</strong><small>{t(user.demo ? 'Demo workspace' : 'Company workspace')}</small></div></div>
+      <nav aria-label="Workspace navigation">{sections.map(section => {
+        const keys = section.keys.filter(key => !allowed || allowed.includes(key))
+        return keys.length > 0 && <div className="nav-group" key={t(section.title)}><span>{t(section.title)}</span>{keys.map(key => {
+          const Icon = icons[key as keyof typeof icons] ?? ClipboardList
+          return <button key={key} className={current === key ? 'active' : ''} aria-current={current === key ? 'page' : undefined} onClick={() => navigate(key)}><Icon size={17} />{localLabel(key)}</button>
+        })}</div>
+      })}</nav>
+      <div className="sidebar-footer"><span className="region-dot" /> Qatar workspace <span>EN</span></div>
+    </aside>
+    <div className="body">
+      <header className="topbar"><div><button className="icon-button mobile-trigger" aria-label={t('Open navigation')} onClick={() => setMobile(!mobile)}><Menu size={21} /></button><span>{t('Workspace')}</span><b>/</b><strong>{localLabel(current)}</strong></div><div>
+        {localeButton}<button className="icon-button notifications" aria-label="Notifications" onClick={() => open('notifications')}><Bell size={19} />{notifications.some(item => !item.read) && <i />}</button>
+        <button className="profile-button" aria-label="Account and sign out" onClick={() => open('profile')}><span>{user.name.split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]).join('').toUpperCase()}</span><ChevronDown size={14} /></button>
+      </div></header>
+      <main className="main">
+        {notice && <div className="notice" role="status"><CircleCheck size={17} />{notice}<button className="icon-button" aria-label="Dismiss message" onClick={() => setNotice('')}><X size={16} /></button></div>}
+        {error && !dialog && !record && <div className="alert" role="alert">{error}</div>}
+        {current === 'overview' && <><div className="page-heading"><div><div className="eyebrow"><i /> OPERATIONS OVERVIEW</div><h1>{t(manager ? 'Operations dashboard' : user.role === 'customer' ? 'Customer workspace' : 'My work')}</h1><p>{t(manager ? 'Monitor service delivery, quality, and activity across your locations.' : user.role === 'customer' ? 'View your locations and follow service requests.' : 'See your assigned work, shifts, and follow-up actions.')}</p></div><div className="heading-actions"><span className="date-pill"><CalendarDays size={16} />{displayDate(today)}</span>{manager && <button className="button primary" onClick={() => open('work')}><Plus size={18} /> New work order</button>}{user.role === 'customer' && <button className="button primary" onClick={() => { navigate('requests'); open('requests') }}><Plus size={18} /> New request</button>}</div></div>
+          <div className="metrics">{stats.filter(stat => !allowed || allowed.includes(stat.page)).map(stat => <button className="metric" key={t(stat.name)} onClick={() => navigate(stat.page)}><div><span className={'metric-icon ' + stat.tone}><stat.icon size={20} /></span><ArrowUpRight className="metric-arrow" size={17} /></div><small>{t(stat.name)}</small><strong>{stat.value}</strong><p>{t(stat.hint)}</p></button>)}</div>
+          {user.role !== 'customer' && <div className="dashboard-grid"><section className="panel"><div className="panel-heading"><div><h2>{t('Service delivery')}</h2><p>{t('Scheduled and completed work orders')}</p></div><select aria-label="Service delivery period" value={period} onChange={event => setPeriod(Number(event.target.value))}><option value={7}>{t('Last 7 days')}</option><option value={14}>{t('Last 14 days')}</option></select></div>{reportChart()}<div className="legend"><span><i /> Scheduled</span><span><i /> Completed</span></div></section>
+          <section className="panel progress-panel"><div className="panel-heading"><div><h2>{t('Today’s progress')}</h2><p>{t('Work order completion')}</p></div><Clock3 size={20} /></div><div className="donut" style={{ '--complete': (todayWork.length ? completed / todayWork.length * 100 : 0) + '%' } as React.CSSProperties}><div><strong>{todayWork.length ? Math.round(completed / todayWork.length * 100) : 0}%</strong><span>completed</span></div></div><div className="progress-key"><div><i /><span>{t('Completed')}</span><strong>{completed}</strong></div><div><i /><span>{t('In progress')}</span><strong>{todayWork.filter(row => row.status === 'In progress').length}</strong></div><div><i /><span>{t('Open')}</span><strong>{todayWork.filter(row => row.status === 'Open').length}</strong></div></div></section></div>}
+          <section className="panel table-panel"><div className="panel-heading"><div><h2>{t(user.role === 'customer' ? 'Recent service requests' : 'Recent work orders')}</h2><p>{t(user.role === 'customer' ? 'Track requests and resolutions' : 'Latest assignments across your locations')}</p></div><button className="button secondary" onClick={() => navigate(user.role === 'customer' ? 'requests' : 'work')}>View all <ArrowRight size={16} /></button></div>{table((user.role === 'customer' ? rows('requests') : work.toSorted((a, b) => b.data.date.localeCompare(a.data.date))).slice(0, 5), user.role !== 'customer')}</section>
+        </>}
+        {module && <><div className="page-heading"><div><div className="eyebrow"><i /> {sections.find(section => section.keys.includes(current))?.title.toUpperCase()}</div><h1>{t(module.label)}</h1><p>{module.description}</p></div><div className="heading-actions">{current === 'schedules' && manager && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'generate' }, result => setNotice(result.count + ' work orders generated.'), '')}><CalendarRange size={17} /> Generate work orders</button>}{canCreate && <button className="button primary" onClick={() => open(current)}><Plus size={18} /> New {module.singular}</button>}</div></div>
+          <section className="panel table-panel"><div className="toolbar"><div className="search"><Search size={17} /><input aria-label={'Search ' + module.label} placeholder={'Search ' + module.label.toLowerCase() + '…'} value={search} onChange={event => setSearch(event.target.value)} /></div><select aria-label="Filter by status" value={status} onChange={event => setStatus(event.target.value)}><option value="">{t('All statuses')}</option>{module.states.map(value => <option key={value}>{value}</option>)}</select>{siteFilter && <button className="button secondary" onClick={() => setSiteFilter('')}><MapPin size={15} />{named(siteFilter)} <X size={14} /></button>}</div>{table(shown, current === 'work')}</section>
+        </>}
+        {current === 'reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> MANAGEMENT</div><h1>{t('Reports')}</h1><p>Review operational activity and recorded contract costs.</p></div><div className="heading-actions"><button className="button secondary" onClick={() => window.print()}>{t('Print report')}</button><a className="button primary" href={endpoint + '?csv'}><ArrowDownToLine size={17} /> Download service CSV</a></div></div><section className="panel"><div className="panel-heading"><div><h2>{t('Service delivery')}</h2><p>{t('Scheduled and completed work orders')}</p></div><select value={period} aria-label="Reporting period" onChange={event => setPeriod(Number(event.target.value))}><option value={7}>{t('Last 7 days')}</option><option value={14}>{t('Last 14 days')}</option></select></div>{reportChart()}<div className="legend"><span><i /> Scheduled</span><span><i /> Completed</span></div></section><section className="panel table-panel"><div className="panel-heading"><div><h2>{t('Contract values and costs')}</h2><p>Monthly scheduled revenue less recorded costs. The estimate is shown for months covered by the full contract term.</p></div><label>Month <input type="month" value={reportMonth} onChange={event => { if (event.target.value) setReportMonth(event.target.value) }} /></label></div><div className="table-scroll"><table><thead><tr><th>{t('Contract')}</th><th>{t('Monthly value')}</th><th>{t('Recorded costs')}</th><th>Estimated contribution</th><th>Completed on time</th><th>{t('Renewal')}</th></tr></thead><tbody>{rows('contracts').map(contract => {
+          const metrics = contractMetrics(contract, entries, reportMonth, today)
+          const percentage = metrics.scheduled ? Math.round(100 * metrics.onTime / metrics.scheduled) + '% · Target ' + contract.data.target + '%' : '—'
+          return <tr key={contract.id}><td>{contract.title}</td><td>{currency(toMinor(contract.data.amount) / 100)}</td><td>{currency(metrics.costs / 100)}</td><td>{metrics.contribution === null ? '—' : currency(metrics.contribution / 100)}</td><td>{percentage}</td><td>{displayDate(contract.data.end)}</td></tr>
+        })}</tbody></table></div>{!rows('contracts').length && <div className="empty">Add a contract to see financial records.</div>}</section></>}
+        {current === 'service-reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> SERVICE PERFORMANCE</div><h1>{t('Service reports')}</h1><p>{t('Published service summaries for customer locations.')}</p></div>{manager && <button className="button primary" onClick={() => open('publish-report')}><Plus size={18} /> Publish report</button>}</div><section className="panel table-panel">{rows('service-reports').length ? <div className="table-scroll"><table><thead><tr><th>{t('Location')}</th><th>{t('Period')}</th><th>{t('Work completed')}</th><th>Inspections</th><th>{t('Quality score')}</th></tr></thead><tbody>{rows('service-reports').map(report => <tr key={report.id}><td>{report.data.location}</td><td>{displayDate(report.data.start)} – {displayDate(report.data.end)}</td><td>{report.data.completed} / {report.data.scheduled}</td><td>{report.data.inspections}</td><td>{report.data.average}</td></tr>)}</tbody></table></div> : <div className="empty"><FileCheck2 size={26} /><strong>{t('No published reports')}</strong></div>}</section></>}
+        {current === 'settings' && <><div className="page-heading"><div><div className="eyebrow"><i /> MANAGEMENT</div><h1>{t('Workspace settings')}</h1><p>Review workspace information and manage access.</p></div>{user.role === 'owner' && <button className="button primary" onClick={() => open('provision')}><Plus size={18} /> Add account</button>}</div><section className="panel"><div className="panel-heading"><div><h2>{user.name}</h2><p>Operational defaults</p></div></div><div className="settings-grid"><span><small>Time zone</small>Asia/Qatar</span><span><small>Currency</small>QAR</span><span><small>Language</small>English</span><span><small>Account role</small>{user.role}</span>{subscription && <><span><small>Plan</small>{subscription.plan}{subscription.trial && subscription.trialEnd ? ' trial through ' + displayDate(new Date(subscription.trialEnd).toISOString()) : ''}</span><span><small>Plan limits</small>{subscription.sites} sites · {subscription.employees} employees</span></>}</div></section>{user.role === 'owner' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Workspace accounts</h2><p>Provision and revoke access to this workspace.</p></div></div>{accounts.length ? <div className="table-scroll"><table><thead><tr><th>Email</th><th>Role</th><th>{t('Status')}</th><th /></tr></thead><tbody>{accounts.map(account => <tr key={account.id}><td>{account.email}</td><td>{account.role}</td><td><Badge locale={locale} value={account.active ? account.pending ? 'Invited' : 'Active' : 'Revoked'} /></td><td>{!!account.active && !!account.pending && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'reissue-invite', id: account.id }, showInvitation, '')}>New link</button>}{!!account.active && <button className="button secondary" disabled={busy} onClick={() => { if (window.confirm('Revoke access for ' + account.email + '?')) void run({ action: 'revoke', id: account.id }) }}>Revoke</button>}</td></tr>)}</tbody></table></div> : <div className="empty"><UsersRound size={26} /><strong>No additional accounts</strong></div>}</section>}</>}
+        {current === 'settings' && billing && billing.invoices.length > 0 && <section className="panel table-panel">
+          <div className="panel-heading"><div><h2>Invoices</h2><p>Payments are confirmed after the payment provider reports settlement.</p></div></div>
+          <div className="table-scroll"><table><thead><tr><th>Billing month</th><th>Plan</th><th>Amount</th><th>Status</th><th /></tr></thead><tbody>
+          {billing.invoices.map(invoice => <tr key={invoice.id}><td>{invoice.period}</td><td>{invoice.plan}</td><td>{currency(invoice.amount / 100)}</td><td>{invoice.paid ? 'Paid' : 'Unpaid'}</td>
+          <td>{billing.checkout && !invoice.paid && <button className="button primary" disabled={busy} onClick={() => void run({ action: 'start-checkout', id: invoice.id }, result => {
+            if (typeof result.url === 'string') window.location.assign(result.url)
+          }, '')}>Pay invoice</button>}</td></tr>)}
+          </tbody></table></div></section>}
+        <footer>SiteOps by Saqrih <span>Asia/Qatar · QAR</span></footer>
+      </main>
+    </div>
+    {(dialog || record) && <div className="modal-shade" onClick={() => { if (!busy) { setDialog(undefined); setSelected(undefined); setError('') } }}><section role="dialog" aria-modal="true" aria-label={dialog ? 'Workspace action' : record?.title} className="modal" onClick={event => event.stopPropagation()}>
+      <div className="modal-heading"><div><span className="eyebrow">{dialog ? 'WORKSPACE' : label(record!.kind).toUpperCase()}</span><h2>{dialog === 'invitation' ? 'Invitation link' : dialog === 'profile' ? user.name : dialog === 'activity' ? 'Recent activity' : dialog === 'notifications' ? 'Notifications' : dialog === 'provision' ? 'Add an account' : dialog === 'publish-report' ? 'Publish service report' : dialog && modules[dialog] ? 'New ' + modules[dialog].singular : record?.title}</h2></div><button className="icon-button" aria-label="Close dialog" onClick={() => { setDialog(undefined); setSelected(undefined); setError('') }}><X size={22} /></button></div>
+      {error && <div className="alert" role="alert">{error}</div>}
+      {dialog === 'invitation' && <div className="form"><p>Share this one-time link with the intended recipient. It expires in 24 hours.</p><label>Invitation link<input readOnly value={invitation} onFocus={event => event.currentTarget.select()} /></label></div>}
+      {dialog === 'profile' && <div className="form"><p>{user.demo ? 'Synthetic demo workspace' : user.email} · {user.role}</p>{!user.demo && <form className="form" onSubmit={event => {
+        event.preventDefault()
+        const action = user.mfa ? 'mfa-disable' : totpSecret ? 'mfa-confirm' : 'mfa-start'
+        void run({ action, ...formValues(event.currentTarget) }, result => setTotpSecret(typeof result.secret === 'string' ? result.secret : ''), action === 'mfa-start' ? '' : 'Authenticator settings saved.')
+      }}><h3>Authenticator app</h3><label>Current password<input required name="password" type="password" maxLength={128} autoComplete="current-password" /></label>
+      {totpSecret && <label>Setup key<input readOnly value={totpSecret} onFocus={event => event.currentTarget.select()} /><small>Add a time-based account in your authenticator app using this key.</small></label>}
+      {(user.mfa || totpSecret) && <label>{t('Authenticator code')}<input name="code" inputMode="numeric" pattern="[0-9]{6}" required autoComplete="one-time-code" /></label>}
+      <button className="button secondary" disabled={busy}>{user.mfa ? 'Disable authenticator' : totpSecret ? 'Confirm authenticator' : 'Set up authenticator'}</button></form>}
+      <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'logout' }, undefined, '')}><LogOut size={17} /> Sign out</button></div>}
+      {dialog === 'notifications' && <><div className="activity-list">{notifications.length ? notifications.map(item => <div key={item.id}><Bell size={17} /><div>{item.read ? item.message : <strong>{item.message}</strong>}<span>{displayDate(item.created)}</span></div></div>) : <p>You have no notifications.</p>}</div><div className="form-footer">{notifications.some(item => !item.read) && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'read-notifications' }, undefined, '')}>Mark all read</button>}{manager && <button className="button secondary" onClick={() => open('activity')}>Audit activity</button>}</div></>}
+      {dialog === 'activity' && <div className="activity-list">{events.length ? events.map((event, index) => <div key={index}><Activity size={17} /><div><strong>{event.action.replaceAll(':', ' · ')}</strong><span>{named(event.entry) !== '—' ? named(event.entry) + ' · ' : ''}{displayDate(event.at)}</span></div></div>) : <p>No recent activity.</p>}</div>}
+      {dialog === 'publish-report' && <form className="form" onSubmit={event => { event.preventDefault(); void run({ action: 'publish-report', ...formValues(event.currentTarget) }, () => setDialog(undefined), 'Service report published.') }}><label>{t('Location')}<select name="site" required defaultValue=""><option value="" disabled>Select a location</option>{sites.map(site => <option key={site.id} value={site.id}>{site.title}</option>)}</select></label><label>Start date<input name="start" type="date" required defaultValue={today} /></label><label>End date<input name="end" type="date" required defaultValue={today} /></label><button className="button primary" disabled={busy}>Publish to customer</button></form>}
+      {dialog === 'provision' && <form className="form" onSubmit={event => { event.preventDefault(); void run({ action: 'invite', ...formValues(event.currentTarget) }, showInvitation, '') }}><label>Account role<select name="role" value={selectionRole} onChange={event => setSelectionRole(event.target.value)}><option value="employee">Employee</option><option value="customer">Customer</option><option value="manager">Manager</option></select></label>{selectionRole !== 'manager' && <label>Access scope<select name="scope" required defaultValue=""><option value="" disabled>Select a record</option>{rows(selectionRole === 'employee' ? 'workforce' : 'customers').map(row => <option key={row.id} value={row.id}>{row.title}</option>)}</select></label>}<label>Email<input name="email" type="email" required /></label><button className="button primary" disabled={busy}>Create invitation</button></form>}
+      {dialog && modules[dialog] && <form className="form" onSubmit={createForm}>{modules[dialog].fields.filter(field => !(dialog === 'inspections' && ((inspectionTemplate && ['score','critical'].includes(field.key)) || (reinspection && field.key === 'work')))).map(field => <label key={field.key}>{field.label}{field.optional && <small>Optional</small>}{dialog === 'checklists' && field.key === 'items' && <small>One item per line. For typed fields use text | label, number | label, choice | label | option A | option B, or before | label and after | label for required photos.</small>}{field.source || field.options ? <select name={field.key} required={!field.optional || (dialog === 'inspections' && !inspectionTemplate && field.key === 'critical')} defaultValue={dialog === 'inspections' && field.key === 'template' ? undefined : ''} value={dialog === 'inspections' && field.key === 'template' ? inspectionTemplate : undefined} onChange={dialog === 'inspections' && field.key === 'template' ? event => setInspectionTemplate(event.target.value) : undefined} disabled={dialog === 'inspections' && field.key === 'template' && !!reinspection}><option value="">{field.optional ? 'None' : 'Select ' + field.label.toLowerCase()}</option>{field.options?.map(option => <option key={option}>{option}</option>)}{field.source && rows(field.source).map(row => <option key={row.id} value={row.id}>{row.title}</option>)}</select> : field.type === 'textarea' ? <textarea name={field.key} required={!field.optional} maxLength={4000} /> : <input name={field.key} type={field.type === 'money' ? 'text' : field.type ?? 'text'} inputMode={field.type === 'money' ? 'decimal' : undefined} required={!field.optional} min={field.type === 'number' ? 0 : undefined} maxLength={250} defaultValue={field.type === 'date' ? today : undefined} />}</label>)}{dialog === 'inspections' && inspectionTemplate && inspectionCriteria(entries.find(item => item.id === inspectionTemplate)?.data.criteria ?? '').map((criterion, index) => <label key={inspectionTemplate + index}>{criterion.title} · {criterion.weight}{criterion.level === 'critical' ? ' · Critical' : ''}<select name="criterion" required defaultValue=""><option value="">Select result</option><option value="pass">Pass</option><option value="fail">Fail</option></select></label>)}<div className="form-footer"><button type="button" className="button secondary" onClick={() => setDialog(undefined)}>Cancel</button><button className="button primary" disabled={busy}><Plus size={17} /> Create {modules[dialog].singular}</button></div></form>}
+      {!dialog && record && <><Badge locale={locale} value={record.status} /><dl className="record-data">{modules[record.kind].fields.filter(field => field.key !== 'title' && record.data[field.key]).map(field => <div key={field.key}><dt>{field.label}</dt><dd>{field.source ? named(record.data[field.key]) : field.type === 'money' ? currency(toMinor(record.data[field.key]) / 100) : record.data[field.key]}</dd></div>)}{(record.data.version || record.data.checklistVersion) && <div><dt>Checklist version</dt><dd>{record.data.version || record.data.checklistVersion}</dd></div>}{record.data.resolution && <div><dt>Resolution</dt><dd>{record.data.resolution}</dd></div>}</dl>{recordActions(record)}</>}
+    </section></div>}
+  </div>
+}

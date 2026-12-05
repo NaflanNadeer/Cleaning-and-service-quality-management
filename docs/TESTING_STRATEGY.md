@@ -1,0 +1,16 @@
+# Testing and acceptance
+
+Use synthetic fixtures, isolated databases and deterministic clock, email, file and AI adapters as appropriate. Vitest covers policy, domain rules and calculations. Integration tests exercise real schema constraints, transaction retries, workers and adapter contracts. Playwright exercises each surface and supported mobile layouts.
+
+| Gate | Required coverage |
+| --- | --- |
+| Identity and tenancy | Create two companies, invite and revoke an employee, deny cross-tenant IDs and stale site assignments via web and direct API entry points. |
+| Site and recurrence | Create a customer and building, resolve location hierarchy, generate intended occurrences and confirm duplicate-free worker replay and safe rule edits. |
+| QR and evidence | Resolve authenticated assigned work, deny unknown, revoked and out-of-scope codes, complete a checklist, verify private evidence and unchanged submissions after template revision. |
+| Inspection and complaints | Fail a weighted inspection with critical override, create a correction, verify reinspection, submit a customer complaint and confirm customer-visible resolution. |
+| Customer portal and reporting | Reconcile monthly metrics against fixtures, verify customer projections exclude internal data, validate Arabic RTL PDF output. |
+| Offline and concurrency | Retry an offline submission, race concurrent submissions, interrupt uploads and worker leases, verify consistency and recoverability. |
+| Commercial features | Race quota reservations, exceed limits without deleting history and verify downtime of optional AI leaves core workflows available. |
+| Recovery and release | Restore database and evidence, validate integrity, run typing, production build, migrations, load scenarios and accessibility checks. |
+
+Before pilot, repeat core E2E flows on target desktop and mobile browsers, review privilege boundaries and run an isolated restore drill. Tests described here are future acceptance criteria. M0 validates documentation and repository state.
