@@ -560,6 +560,16 @@ test('contract SLA snapshots responses, exceptions and quality without exposing 
 })
 
 test('Vercel scheduler requires its secret and can run scheduled jobs', { skip: !process.env.SITEOPS_TEST_POSTGRES_URL }, async () => {
+  const owner = client()
+  await owner.send({ action: 'register', name: 'Scheduled renewals', email: 'renewal-owner@example.test', password: 'synthetic-renewal-password' })
+  const create = async (module, fields) => (await owner.send({ action: 'create', module, ...fields })).id
+  const customer = await create('customers', { title: 'Renewal customer', contact: 'Example', email: 'renewal-contact@example.test' })
+  const site = await create('sites', { title: 'Renewal site', customer, kind: 'Site' })
+  const formatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' })
+  const date = formatter.format(new Date())
+  const contract = await create('contracts', { title: 'Scheduled renewal', site, start: date, end: date, target: '98', amount: '1000.00', scope: 'Cleaning', renewalDays: '30' })
+  await owner.send({ action: 'status', id: contract, status: 'Active' })
+  const contracts = async () => (await (await owner.get()).json()).entries.filter(row => row.data.previous === contract)
   assert.equal((await fetch(base + '/api/cron')).status, 401)
   const response = await fetch(base + '/api/cron', { headers: { Authorization: 'Bearer test-cron-secret' } })
   assert.equal(response.status, 200)
@@ -568,6 +578,16 @@ test('Vercel scheduler requires its secret and can run scheduled jobs', { skip: 
   assert.ok(renewal)
   assert.equal((await fetch(base + '/api/cron', { headers: { Authorization: 'Bearer test-cron-secret' } })).status, 200)
   assert.equal(Number((await fixture("SELECT COUNT(*) AS count FROM entries WHERE kind='training' AND title='Safety induction'")).count), 2)
+  const [proposal] = await contracts()
+  assert.equal((await contracts()).length, 1)
+  assert.equal(proposal.status, 'Draft')
+  assert.equal(proposal.data.start, formatter.format(Date.now() + 86400000))
+  assert.equal(proposal.data.end, formatter.format(Date.now() + 30 * 86400000))
+  await owner.send({ action: 'status', id: proposal.id, status: 'Cancelled' })
+  await owner.send({ action: 'status', id: proposal.id, status: 'Active' }, 400)
+  assert.equal((await fetch(base + '/api/cron', { headers: { Authorization: 'Bearer test-cron-secret' } })).status, 200)
+  assert.deepEqual((await contracts()).map(row => row.status), ['Cancelled'])
+
 
 })
 

@@ -156,6 +156,7 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
   }
   if (kind === 'contracts') {
     requireThat(data.end >= data.start && Number(data.target) <= 100 && (!data.qualityTarget || Number(data.qualityTarget) <= 100), 'Check contract dates and SLA targets.')
+    if (data.renewalDays) requireThat(Number(data.renewalDays) >= 1 && Number(data.renewalDays) <= 3650, 'Set a renewal term between 1 and 3650 days.')
     if (data.slaOpens || data.slaCloses || data.slaWeekdays) {
       const weekdays = data.slaWeekdays?.split(',').map(day => day.trim()) ?? []
       requireThat(data.slaOpens && data.slaCloses && hourMinutes(data.slaCloses) - hourMinutes(data.slaOpens) >= 60 &&
@@ -292,6 +293,7 @@ export function transition(user: Actor, id: string, target: unknown, input: Reco
     work: { Open: ['In progress'], 'In progress': ['Completed'] },
     shifts: { Scheduled: ['Checked in', ...(manager ? ['Absent'] : [])], 'Checked in': ['Checked out'] },
     corrections: { Open: ['Ready for review'], 'Ready for review': manager || supervisor || role === 'quality-officer' ? ['Verified', 'Open'] : [] },
+    contracts: manager ? { Draft: ['Active', 'Cancelled'], Active: ['Expired'] } : {},
     requests: manager || supervisor ? { Open: ['In review'], 'In review': ['Resolved'] } : {},
     training: manager ? { Assigned: ['Completed'] } : {},
     'purchase-orders': manager || role === 'inventory-manager' ? { Draft: ['Ordered', 'Cancelled'], Ordered: ['Cancelled'] } : {},
@@ -311,7 +313,12 @@ export function transition(user: Actor, id: string, target: unknown, input: Reco
     } else delete prior.data.successor
     update(user.tenant, prior)
   } else if (row.kind === 'contracts' && next === 'Cancelled') {
-    requireThat(false, 'Only draft amendments can be cancelled.')
+    requireThat(row.status === 'Draft' && row.data.previous, 'Only draft amendments and renewals can be cancelled.')
+    const prior = accessible(user, row.data.previous)
+    requireThat(prior.kind === 'contracts' && prior.data.successor === id, 'The original contract version is unavailable.')
+    delete prior.data.successor
+    if (row.data.automaticRenewal === 'true') prior.data.automaticRenewalDeclined = 'true'
+    update(user.tenant, prior)
   }
   if (row.kind === 'contracts') {
     requireThat(!row.data.supersededFrom, 'A superseded contract version is retained for history.')
@@ -559,7 +566,19 @@ export function notifyUpcomingAndOverdue(user: Actor) {
     }
     if (row.kind === 'contracts' && row.status === 'Active') {
       const lead = nextDay(today, 30)
-      if (row.data.end <= lead && !row.data.successor) notify(user.tenant, { role: 'management' }, 'contract-renewal:' + row.id, 'Contract renewal due ' + row.data.end + ': ' + row.title)
+      if (row.data.end <= lead && !row.data.successor) {
+        if (row.data.end >= today && row.data.renewalDays && !row.data.automaticRenewalDeclined &&
+          entry(user.tenant, row.data.site)?.status === 'Active' &&
+          (!row.data.service || entry(user.tenant, row.data.service)?.status === 'Active')) {
+          const start = nextDay(row.data.end, 1)
+          const renewal = renewContract(user, row.id, {
+            ...row.data, start, end: nextDay(start, Number(row.data.renewalDays) - 1),
+          }, true)
+          notify(user.tenant, { role: 'management' }, 'contract-renewal-draft:' + renewal, 'Contract renewal draft ready for review: ' + row.title)
+        } else {
+          notify(user.tenant, { role: 'management' }, 'contract-renewal:' + row.id, 'Contract renewal due ' + row.data.end + ': ' + row.title)
+        }
+      }
       const month = today.slice(0, 7)
       const metrics = contractMetrics(row, rows, month, today)
       if (metrics.scheduled && metrics.onTime * 100 < Number(row.data.target) * metrics.scheduled) {
@@ -624,7 +643,7 @@ export function transferStock(user: Actor, id: string, destination: unknown, qua
   adjustStock(user, destination, quantity, note)
 }
 
-export function renewContract(user: Actor, id: string, input: Record<string, unknown>) {
+export function renewContract(user: Actor, id: string, input: Record<string, unknown>, automatic = false) {
   requireThat(isManager(user), 'Permission denied.', 403)
   const old = accessible(user, id)
   requireThat(old.kind === 'contracts' && ['Active', 'Expired'].includes(old.status) && !old.data.successor, 'Choose a contract eligible for renewal.')
@@ -636,10 +655,11 @@ export function renewContract(user: Actor, id: string, input: Record<string, unk
   const next = accessible(user, nextId)
   next.data.previous = old.id
   next.data.version = String(Number(old.data.version ?? '1') + 1)
+  if (automatic) next.data.automaticRenewal = 'true'
   old.data.successor = nextId
   update(user.tenant, old)
   update(user.tenant, next)
-  audit(user.tenant, user.id, 'contract:renew', nextId)
+  audit(user.tenant, user.id, automatic ? 'contract:renew-automatic-draft' : 'contract:renew', nextId)
   return nextId
 }
 
@@ -816,7 +836,7 @@ export function amendContract(user: Actor, id: string, input: Record<string, unk
   const { start, reason } = input
   requireThat(typeof start === 'string' && start >= qatarDate() && start > prior.data.start && start <= prior.data.end &&
     typeof reason === 'string' && reason.trim() && reason.length <= 1000, 'Choose an effective date within the current contract term and enter a reason.')
-  const changed = ['end','amount','target','scope','qualityTarget','responseMinutes','correctionMinutes','urgentCorrectionMinutes','slaOpens','slaCloses','slaWeekdays','slaEscalationMinutes']
+  const changed = ['end','amount','target','scope','qualityTarget','responseMinutes','correctionMinutes','urgentCorrectionMinutes','slaOpens','slaCloses','slaWeekdays','slaEscalationMinutes','renewalDays']
   const changes = Object.fromEntries(changed.filter(key => Object.hasOwn(input, key)).map(key => [key, input[key]]))
   const nextId = create(user, 'contracts', { ...prior.data, ...changes, start, title: prior.title })
   const next = accessible(user, nextId)

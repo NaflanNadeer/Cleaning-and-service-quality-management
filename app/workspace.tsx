@@ -412,13 +412,14 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         if (value === null) return null
         return <div key={index}><dt>{field.title}</dt><dd>{value === true ? 'Confirmed' : String(value ?? '')}</dd></div>
       })}</dl></div>}
-      {manager && row.kind === 'contracts' && !row.data.supersededFrom && !entries.some(item => item.id === row.data.successor && item.data.amendment === 'true') && (!row.data.amendment || row.status === 'Draft') && <label className="status-editor">Change status
+      {manager && row.kind === 'contracts' && !row.data.supersededFrom && !entries.some(item => item.id === row.data.successor && item.data.amendment === 'true') && (row.status === 'Draft' || (row.status === 'Active' && !row.data.amendment)) && <label className="status-editor">Change status
         <select value={row.status} disabled={busy} onChange={event => void run({ action: 'status', id: row.id, status: event.target.value })}>
-          {(row.data.amendment ? ['Draft','Active','Cancelled'] : ['Draft','Active','Expired']).map(value => <option key={value} value={value}>{t(value)}</option>)}
+          {(row.status === 'Active' ? ['Active','Expired'] : row.data.previous ? ['Draft','Active','Cancelled'] : ['Draft','Active']).map(value => <option key={value} value={value}>{t(value)}</option>)}
         </select></label>}
       {row.kind === 'contracts' && (row.data.previous || row.data.supersededFrom) && <div className="action-form">
         <h3>Contract version {row.data.version || '1'}</h3>
         {row.data.supersededFrom && <p>Superseded from {displayDate(row.data.supersededFrom)}</p>}
+        {row.data.automaticRenewal === 'true' && <p>Generated automatically for management review.</p>}
         {row.data.amendmentReason && <p>{row.data.amendmentReason}</p>}
         {row.data.previous && entries.some(item => item.id === row.data.previous) && <button className="button secondary" onClick={() => setSelected(row.data.previous)}>Open previous version</button>}
       </div>}
@@ -435,6 +436,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         <label>Inspection SLA target (%)<input name="qualityTarget" type="number" min={0} max={100} defaultValue={row.data.qualityTarget} /></label>
         <label>Complaint response SLA (minutes)<input name="responseMinutes" type="number" min={1} max={43200} defaultValue={row.data.responseMinutes} /></label>
         <label>Service scope<textarea name="scope" maxLength={250} defaultValue={row.data.scope} required /></label>
+        <label>Automatic renewal draft term (days)<input name="renewalDays" type="number" min={1} max={3650} defaultValue={row.data.renewalDays} /></label>
         <label>Amendment reason<textarea name="reason" required maxLength={1000} /></label>
         <button className="button secondary" disabled={busy}>Create amendment draft</button>
       </form>}
