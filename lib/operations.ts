@@ -13,10 +13,33 @@ export function requireThat(condition: unknown, message = 'This action is unavai
   if (!condition) throw new Rejected(message, status)
 }
 export function isManager(user: Actor) {
-  return user.role === 'owner' || user.role === 'manager'
+  return user.role === 'owner' || (user.role === 'manager' && !user.scope)
+}
+export function isSiteSupervisor(user: Actor) {
+  return user.role === 'manager' && !!user.scope
+}
+function withinSite(user: Actor, siteId: string | undefined) {
+  const seen = new Set<string>()
+  let site = siteId
+  while (site && !seen.has(site)) {
+    const location = entry(user.tenant, site)
+    if (location?.kind !== 'sites' || location.status !== 'Active') return false
+    if (site === user.scope) return true
+    seen.add(site)
+    site = location.data.parent
+  }
+  return false
 }
 export function visible(user: Actor, row: Entry) {
   if (isManager(user)) return true
+  if (isSiteSupervisor(user)) {
+    if (row.kind === 'sites') return withinSite(user, row.id)
+    if (['work', 'inspections', 'corrections', 'requests'].includes(row.kind)) return withinSite(user, row.data.site)
+    if (row.kind === 'workforce') return withinSite(user, row.data.site) || entries(user.tenant).some(task => task.kind === 'work' && task.data.employee === row.id && withinSite(user, task.data.site))
+    if (row.kind === 'inspection-templates') return row.status === 'Published' ||
+      entries(user.tenant).some(record => record.kind === 'inspections' && record.data.template === row.id && withinSite(user, record.data.site))
+    return false
+  }
   if (user.role === 'customer') {
     if (row.kind === 'sites') return row.data.customer === user.scope
     if (row.kind === 'service-reports') return row.data.customer === user.scope
@@ -40,7 +63,7 @@ function assertDate(value: string) {
   requireThat(/^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && nextDay(value, 0) === value, 'Enter a valid date.')
 }
 export function create(user: Actor, kind: string, input: Record<string, unknown>) {
-  requireThat(isManager(user) || (user.role === 'customer' && kind === 'requests'), 'Permission denied.', 403)
+  requireThat(isManager(user) || (isSiteSupervisor(user) && ['inspections', 'corrections', 'requests'].includes(kind)) || (user.role === 'customer' && kind === 'requests'), 'Permission denied.', 403)
   requireThat(Object.hasOwn(modules, kind), 'Unknown module.')
   requireThat(kind !== 'stock-movement', 'Stock movements must come from an adjustment or transfer.')
   const module = modules[kind]
@@ -118,6 +141,7 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
     data.employee = work.data.employee
     data.inspector = user.id
   }
+  if (kind === 'corrections' && data.inspection) requireThat(accessible(user, data.inspection).data.site === data.site, 'The correction must use the inspection location.')
   if (kind === 'maintenance') requireThat(data.next >= data.date, 'The next service cannot precede the service date.')
   const id = add(user.tenant, kind, title, status, data)
   if (kind === 'maintenance') {
@@ -149,14 +173,16 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
 export function transition(user: Actor, id: string, target: unknown, input: Record<string, unknown>) {
   const row = accessible(user, id)
   const manager = isManager(user)
+  const supervisor = isSiteSupervisor(user)
+  if (supervisor) requireThat(['corrections', 'requests'].includes(row.kind), 'Permission denied.', 403)
   const next = typeof target === 'string' ? target : ''
   if (row.status === next) return
   if (manager && next === 'Active' && (row.kind === 'workforce' || (row.kind === 'sites' && row.data.kind === 'Site'))) requireCapacity(user, row.kind)
   const allowed: Record<string, Record<string, string[]>> = {
     work: { Open: ['In progress'], 'In progress': ['Completed'] },
     shifts: { Scheduled: ['Checked in', ...(manager ? ['Absent'] : [])], 'Checked in': ['Checked out'] },
-    corrections: { Open: ['Ready for review'], 'Ready for review': manager ? ['Verified', 'Open'] : [] },
-    requests: manager ? { Open: ['In review'], 'In review': ['Resolved'] } : {},
+    corrections: { Open: ['Ready for review'], 'Ready for review': manager || supervisor ? ['Verified', 'Open'] : [] },
+    requests: manager || supervisor ? { Open: ['In review'], 'In review': ['Resolved'] } : {},
     training: manager ? { Assigned: ['Completed'] } : {},
   }
   requireThat(user.role !== 'customer', 'Permission denied.', 403)
@@ -294,14 +320,15 @@ export function provision(user: Actor, input: Record<string, unknown>, invite = 
   const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : ''
   const password = input.password
   const role = input.role
+  const storedRole = role === 'supervisor' ? 'manager' : role
   const scope = typeof input.scope === 'string' ? input.scope : ''
-  requireThat(['manager', 'employee', 'customer'].some(value => value === role), 'Invalid role.')
+  requireThat(['manager', 'supervisor', 'employee', 'customer'].some(value => value === role), 'Invalid role.')
   requireThat(email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'Invalid email.')
   requireThat(invite || (typeof password === 'string' && password.length >= 12 && password.length <= 128), 'Use a password of 12 to 128 characters.')
-  if (role !== 'manager') requireThat(entry(user.tenant, scope)?.kind === (role === 'employee' ? 'workforce' : 'customers'), 'Choose a valid record for account access.')
+  if (role !== 'manager') requireThat(entry(user.tenant, scope)?.kind === (role === 'employee' ? 'workforce' : role === 'supervisor' ? 'sites' : 'customers'), 'Choose a valid record for account access.')
   requireThat(!db.prepare('SELECT 1 FROM accounts WHERE email=?').get(email), 'This email is already in use.', 409)
   const id = randomUUID()
-  db.prepare('INSERT INTO accounts(id,tenant,email,password,role,scope) VALUES(?,?,?,?,?,?)').run(id, user.tenant, email, invite ? '' : passwordHash(String(password)), String(role), role === 'manager' ? '' : scope)
+  db.prepare('INSERT INTO accounts(id,tenant,email,password,role,scope) VALUES(?,?,?,?,?,?)').run(id, user.tenant, email, invite ? '' : passwordHash(String(password)), String(storedRole), role === 'manager' ? '' : scope)
   audit(user.tenant, user.id, invite ? 'account:invite' : 'account:provision', id)
   return id
 }

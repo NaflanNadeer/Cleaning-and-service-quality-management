@@ -61,7 +61,7 @@ The plan command records a manual plan change and audit event. The backup comman
 
 ### Account access and platform billing
 
-Workspace owners can create invitations from **Settings → Add account**. Share the resulting one-time link directly with the intended recipient. Registered users can enroll an authenticator from their profile. An operator can issue an expiring recovery link after verifying account ownership.
+Workspace owners can create invitations from **Settings → Add account**. A site supervisor can review requests, inspections and corrections within one assigned site and its active descendants. Share the resulting one-time link directly with the intended recipient. Registered users can enroll an authenticator from their profile. An operator can issue an expiring recovery link after verifying account ownership.
 
 ```sh
 SITEOPS_PUBLIC_URL=https://siteops.example.com npm run recover-account -- person@example.com

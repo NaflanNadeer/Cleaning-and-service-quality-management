@@ -296,3 +296,31 @@ test('payment webhook checks signatures and settles a matching invoice once', as
     local.close()
   }
 })
+
+test('site supervisor can review child sites and cannot cross site boundaries', async () => {
+  const owner = client()
+  const supervisor = client()
+  const password = 'synthetic-site-scope-password'
+  await owner.send({ action: 'register', name: 'Scoped workspace', email: 'scope-owner@example.test', password })
+  const create = async (module, fields) => (await owner.send({ action: 'create', module, ...fields })).id
+  const customer = await create('customers', { title: 'Example customer', contact: 'Example', email: 'contact@scope.example.test' })
+  const root = await create('sites', { title: 'Assigned site', customer, kind: 'Site' })
+  const child = await create('sites', { title: 'Assigned room', customer, kind: 'Room', parent: root })
+  const other = await create('sites', { title: 'Unassigned site', customer, kind: 'Site' })
+  const request = { title: 'Review service', priority: 'Urgent', details: 'Synthetic customer request' }
+  const allowed = await create('requests', { ...request, site: child })
+  const denied = await create('requests', { ...request, site: other })
+  await owner.send({ action: 'provision', role: 'supervisor', scope: root, email: 'site-supervisor@example.test', password })
+  await supervisor.send({ action: 'login', email: 'site-supervisor@example.test', password })
+  const { entries, user, notifications } = await (await supervisor.get()).json()
+  assert.equal(user.role, 'supervisor')
+  assert.deepEqual(new Set(entries.map(entry => entry.id)), new Set([root, child, allowed]))
+  assert.equal(notifications.length, 0)
+  await supervisor.send({ action: 'status', id: allowed, status: 'In review' })
+  await supervisor.send({ action: 'status', id: denied, status: 'In review' }, 404)
+  await supervisor.send({ action: 'create', module: 'requests', ...request, site: other }, 404)
+  await supervisor.send({ action: 'create', module: 'costs' }, 403)
+  assert.equal((await supervisor.get('?csv')).status, 403)
+  await owner.send({ action: 'status', id: root, status: 'Archived' })
+  assert.equal((await (await supervisor.get()).json()).entries.length, 0)
+})

@@ -7,7 +7,7 @@ import QRCode from 'qrcode'
 import sharp from 'sharp'
 import { actor, hash, matches, passwordHash, startSession } from '../../../lib/auth'
 import { add, audit, db, entries, transaction } from '../../../lib/db'
-import { accessible, adjustStock, create, generate, isManager, provision, publishReport, renewContract, Rejected, requireThat, reviseChecklist, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
+import { accessible, adjustStock, create, generate, isManager, isSiteSupervisor, provision, publishReport, renewContract, Rejected, requireThat, reviseChecklist, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
 
 import { subscription, trialLength } from '../../../lib/subscriptions'
 
@@ -66,12 +66,13 @@ export async function GET(req: NextRequest) {
     const location = query.get('location')
     const scopedSite = location ? rows.find(row => row.kind === 'sites' && row.data.qr === location && row.status === 'Active')?.id : undefined
     if (location) requireThat(scopedSite, 'This location QR is unavailable to your account.', 404)
-    const accounts = user.role === 'owner' ? db.prepare("SELECT id,email,role,active,password='' AS pending FROM accounts WHERE tenant=? AND id<>? ORDER BY email").all(user.tenant, user.id) : []
+    const accounts = user.role === 'owner' ? db.prepare("SELECT id,email,CASE WHEN role='manager' AND scope<>'' THEN 'supervisor' ELSE role END AS role,active,password='' AS pending FROM accounts WHERE tenant=? AND id<>? ORDER BY email").all(user.tenant, user.id) : []
     const events = isManager(user) ? db.prepare('SELECT action,entry,at FROM audit WHERE tenant=? ORDER BY id DESC LIMIT 15').all(user.tenant) : []
     return json({
-      user: { id: user.id, mfa: !!db.prepare('SELECT 1 FROM second_factors WHERE account=? AND enabled=1').get(user.id), name: user.name, role: user.role, email: user.demo ? '' : user.email, demo: !!user.demo },
+      user: { id: user.id, mfa: !!db.prepare('SELECT 1 FROM second_factors WHERE account=? AND enabled=1').get(user.id), name: user.name, role: isSiteSupervisor(user) ? 'supervisor' : user.role, email: user.demo ? '' : user.email, demo: !!user.demo },
       entries: rows.map(row => {
         const { qr: locationToken, ...data } = row.data
+        if (isSiteSupervisor(user) && row.kind === 'workforce') return { ...row, data: { team: data.team, site: data.site } }
         return { ...row, data: locationToken && isManager(user) ? { ...data, hasQr: 'true' } : data }
       }),
       accounts, events, scopedSite,
@@ -123,6 +124,7 @@ export async function POST(req: NextRequest) {
         normalized = await image.rotate().resize(1500, 1500, { fit: 'inside', withoutEnlargement: true }).flatten({ background: '#ffffff' }).jpeg({ quality: 82 }).toBuffer()
       } catch { throw new Rejected('Provide a valid JPEG or PNG under 20 megapixels.') }
       const user = getActor(req)
+      requireThat(!isSiteSupervisor(user), 'Permission denied.', 403)
       transaction(() => {
         const row = accessible(user, id)
         requireThat(row.kind === 'work' && row.status !== 'Completed', 'This work order cannot accept evidence.')
