@@ -19,12 +19,34 @@ async function apiResponse(response: Response) {
 async function download(): Promise<FieldDownload> {
   return apiResponse(await fetch(endpoint + '?field', { cache: 'no-store' }))
 }
-async function encodePhoto(file: File) {
-  if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > 3_000_000) throw new Error('Choose a JPEG or PNG photo up to 3 MB.')
-  const bytes = new Uint8Array(await file.arrayBuffer())
+async function encodePhoto(file: File, compress: boolean) {
+  if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > 20_000_000) {
+    throw new Error('Choose a JPEG or PNG photo up to 20 MB.')
+  }
+  let photo: Blob = file
+  if (compress) {
+    const bitmap = await createImageBitmap(file).catch(() => { throw new Error('This device could not open the photo.') })
+    try {
+      const scale = Math.min(1, 1500 / Math.max(bitmap.width, bitmap.height))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('This device could not resize the photo.')
+      context.fillStyle = '#ffffff'
+      context.fillRect(0, 0, canvas.width, canvas.height)
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+      const resized = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.78))
+      if (!resized || resized.size > 2_000_000) throw new Error('Choose a smaller photo.')
+      photo = resized
+    } finally {
+      bitmap.close()
+    }
+  }
+  const bytes = new Uint8Array(await photo.arrayBuffer())
   let binary = ''
   for (let position = 0; position < bytes.length; position += 8192) binary += String.fromCharCode(...bytes.subarray(position, position + 8192))
-  return { type: file.type, base64: btoa(binary) }
+  return { type: photo.type, base64: btoa(binary) }
 }
 
 export default function FieldWorkspace() {
@@ -76,14 +98,13 @@ export default function FieldWorkspace() {
         title: order.title, operation: crypto.randomUUID(), id: order.id, version: order.version, photos: {},
         answers: checklistAnswers(checklistFields(order.items), form),
       }
-      let combined = 0
-      for (const phase of ['before', 'after'] as const) {
-        const file = form.get(phase)
-        if (!(file instanceof File) || !file.size) continue
-        combined += file.size
-        if (combined > 4_000_000) throw new Error('The two photos must total no more than 4 MB.')
-        draft.photos[phase] = await encodePhoto(file)
-      }
+      const phases = ['before', 'after'] as const
+      const photos = phases.map(phase => ({ phase, file: form.get(phase) })).filter(
+        (photo): photo is { phase: typeof phases[number]; file: File } => photo.file instanceof File && photo.file.size > 0,
+      )
+      const compress = photos.some(({ file }) => file.size > 3_000_000) ||
+        photos.reduce((size, { file }) => size + file.size, 0) > 4_000_000
+      for (const { phase, file } of photos) draft.photos[phase] = await encodePhoto(file, compress)
       checklistFields(order.items).forEach((field, index) => {
         if (draft.answers[index] !== null && (field.type === 'before' || field.type === 'after') && !order[field.type] && !draft.photos[field.type]) {
           throw new Error('Attach the required ' + field.type + ' photo.')
@@ -122,6 +143,13 @@ export default function FieldWorkspace() {
       setNotice(sent ? sent + ' completion(s) synced.' : 'Assignments refreshed.')
     })
   }
+  function requestReview(unlocked: FieldVault, draft: FieldDraft) {
+    void run(async () => {
+      await apiResponse(await fetch(endpoint, { method: 'POST', body: fieldForm(unlocked.data.account, draft, true) }))
+      setVault(await saveVault({ ...unlocked, data: { ...unlocked.data, drafts: unlocked.data.drafts.filter(item => item.operation !== draft.operation) } }))
+      setNotice('Supplemental evidence sent for supervisor review.')
+    })
+  }
   function discardDraft(unlocked: FieldVault, draft: FieldDraft) {
     if (!window.confirm('Discard this unsynced completion?')) return
     void run(async () => {
@@ -155,12 +183,16 @@ export default function FieldWorkspace() {
       <div className="field-tasks">{vault.data.drafts.filter(draft => draft.conflict).map(draft =>
         <div className="field-task" key={draft.operation}>
           <div><strong>{draft.title ?? 'Work order'}</strong><p>{draft.conflict}</p></div>
-          <button className="button secondary" disabled={busy} onClick={() => discardDraft(vault, draft)}>Discard conflicting submission</button>
+          <div className="heading-actions">
+            {draft.conflict === 'This work order already has a completion.' && <button className="button primary" disabled={busy || !online} onClick={() => requestReview(vault, draft)}>Send for supervisor review</button>}
+            <button className="button secondary" disabled={busy} onClick={() => discardDraft(vault, draft)}>Discard conflicting submission</button>
+          </div>
         </div>
       )}</div>
     </section>}
     {task && vault && <section className="panel operator-form"><h2>{task.title}</h2><form key={task.id} className="form" onSubmit={event => saveDraft(event, task, vault)}>
       <ChecklistInputs fields={checklistFields(task.items)} />
+      <p>Larger JPEG and PNG photos are resized on this device before syncing.</p>
       <label>Before photo<input name="before" type="file" accept="image/jpeg,image/png" /></label><label>After photo<input name="after" type="file" accept="image/jpeg,image/png" /></label>
       <button className="button primary" disabled={busy}>Save completion</button></form></section>}
     {saved && <button className="button secondary" disabled={busy} onClick={() => {

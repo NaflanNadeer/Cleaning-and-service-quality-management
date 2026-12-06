@@ -21,9 +21,9 @@ export type FieldDraft = {
 }
 export type FieldData = FieldDownload & { drafts: FieldDraft[] }
 
-export function fieldForm(account: string, draft: FieldDraft) {
+export function fieldForm(account: string, draft: FieldDraft, review = false) {
   const form = new FormData()
-  form.set('action', 'field-submit')
+  form.set('action', review ? 'field-request-review' : 'field-submit')
   form.set('account', account)
   form.set('operation', draft.operation)
   form.set('id', draft.id)

@@ -315,7 +315,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   const canReview = manager || supervisor || user.role === 'quality-officer'
   const canResolveRequests = manager || supervisor
   const canEditWork = manager || user.role === 'employee'
-  const allowed = manager ? undefined : permissions ? permissions.pages : supervisor ? ['overview', 'work', 'sites', 'workforce', 'inspection-templates', 'inspections', 'corrections', 'requests', 'safety-documents'] : user.role === 'customer' ? ['overview', 'sites', 'requests', 'service-reports'] : ['overview', 'work', 'sites', 'shifts', 'corrections', 'training', 'safety-documents']
+  const allowed = manager ? undefined : permissions ? permissions.pages : supervisor ? ['overview', 'work', 'sites', 'workforce', 'field-reviews', 'inspection-templates', 'inspections', 'corrections', 'requests', 'safety-documents'] : user.role === 'customer' ? ['overview', 'sites', 'requests', 'service-reports'] : ['overview', 'work', 'sites', 'shifts', 'corrections', 'training', 'safety-documents']
   const current = allowed && !allowed.includes(page) ? 'overview' : page
   const module = modules[current]
   const work = rows('work')
@@ -328,7 +328,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   const sites = rows('sites').filter(row => row.status === 'Active')
   const shown = rows(current).filter(row => (!siteFilter || (current === 'sites' ? row.id : row.data.site) === siteFilter) && (!status || row.status === status) && (!search || [row.title, row.status, ...Object.values(row.data).map(value => named(value) === '—' ? value : named(value))].join(' ').toLowerCase().includes(search.toLowerCase())))
   const record = entries.find(row => row.id === selected)
-  const canCreate = (manager && !['stock-movement', 'purchase-receipts', 'purchase-returns', 'supplier-invoices'].includes(current)) || !!permissions?.writable.includes(current) || (supervisor && ['inspections', 'corrections', 'requests'].includes(current)) || (user.role === 'customer' && current === 'requests')
+  const canCreate = (manager && !['stock-movement', 'purchase-receipts', 'purchase-returns', 'supplier-invoices', 'field-reviews'].includes(current)) || !!permissions?.writable.includes(current) || (supervisor && ['inspections', 'corrections', 'requests'].includes(current)) || (user.role === 'customer' && current === 'requests')
 
   function createForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -598,6 +598,28 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         event.preventDefault()
         void run({ action: 'assign-work', id: row.id, ...formValues(event.currentTarget) }, undefined, 'Work order reassigned.')
       }}><h3>Reassign work</h3><label>Employee<select name="employee" required defaultValue=""><option value="">Choose employee</option>{rows('workforce').filter(item => item.status === 'Active' && item.id !== row.data.employee).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><button className="button secondary" disabled={busy}>Reassign</button></form>}
+      {row.kind === 'work' && (manager || supervisor) && rows('field-reviews').filter(item => item.data.work === row.id).map(review =>
+        <button key={review.id} className="button secondary" onClick={() => setSelected(review.id)}>Supplemental evidence · {review.status}</button>
+      )}
+      {row.kind === 'field-reviews' && (manager || supervisor) && <section className="action-form">
+          <h3>Supplemental field evidence</h3>
+          <button className="button secondary" onClick={() => setSelected(row.data.work)}>Open original completion</button>
+          <dl className="record-data">{checklistFields(entries.find(work => work.id === row.data.work)?.data.items ?? '').map((field, index) => {
+            const answer: unknown = JSON.parse(row.data.answers)[index]
+            return answer === null ? null : <div key={index}><dt>{field.title}</dt><dd>{answer === true ? 'Confirmed' : String(answer ?? '')}</dd></div>
+          })}</dl>
+          <div className="heading-actions">{(['before', 'after'] as const).filter(phase => row.data[phase]).map(phase =>
+            <a key={phase} className="button secondary" href={endpoint + '?file=' + encodeURIComponent(row.data[phase])} target="_blank" rel="noreferrer">View {phase} photo</a>
+          )}</div>
+          {row.status === 'Pending' ? <form className="form" onSubmit={event => {
+            event.preventDefault()
+            void run({ action: 'review-field-evidence', id: row.id, ...formValues(event.currentTarget) })
+          }}>
+            <label>Decision<select name="decision" required defaultValue=""><option value="" disabled>Choose a decision</option><option>Accepted</option><option>Dismissed</option></select></label>
+            <label>Review notes<textarea name="notes" required maxLength={1000} /></label>
+            <button className="button secondary" disabled={busy}>Record evidence review</button>
+          </form> : <p>{row.data.reviewNotes} · {row.data.reviewedBy}</p>}
+        </section>}
       {row.kind === 'work' && <div className="evidence"><h3>Photo evidence</h3>{['before', 'after'].map(phase => <div key={phase} className="evidence-item"><span>{phase === 'before' ? 'Before' : 'After'}</span>{row.data[phase] && <a href={endpoint + '?file=' + row.data[phase]} target="_blank" rel="noreferrer">View photo <ArrowUpRight size={13} /></a>}{row.status !== 'Completed' && canEditWork && <label className="upload">{row.data[phase] ? 'Replace' : 'Upload'}<input type="file" accept="image/jpeg,image/png" disabled={busy} onChange={event => { const file = event.target.files?.[0]; if (!file) return; const form = new FormData(); form.set('id', row.id); form.set('phase', phase); form.set('file', file); void run(form); event.currentTarget.value = '' }} /></label>}</div>)}</div>}
     </>
   }

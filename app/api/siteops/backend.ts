@@ -1,3 +1,4 @@
+import { notify } from '../../../lib/notifications'
 import { clearIdentitySessions, createWorkspace, identities, identityFor, memberships } from '../../../lib/workspaces'
 import { deliverySettings, updateDelivery } from '../../../lib/notification-email'
 import { insight } from '../../../lib/intelligence'
@@ -12,8 +13,8 @@ import { after, NextRequest, NextResponse } from 'next/server'
 import QRCode from 'qrcode'
 import sharp from 'sharp'
 import { actor, hash, matches, passwordHash, startSession } from '../../../lib/auth'
-import { audit, db, entries, entry, transaction } from '../../../lib/db'
-import { accessible, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, recordSupplierRefund, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
+import { add, audit, db, entries, entry, transaction } from '../../../lib/db'
+import { accessible, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, recordSupplierRefund, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, notifySiteSupervisors, validateWorkChecklist, reviewFieldEvidence, visible } from '../../../lib/operations'
 
 import { contractMetrics } from '../../../lib/contract-metrics'
 import { qatarDate } from '../../../lib/catalog'
@@ -198,6 +199,7 @@ async function normalizePhoto(file: unknown) {
 }
 
 async function submitField(req: NextRequest, form: FormData) {
+  const review = form.get('action') === 'field-request-review'
   const account = form.get('account')
   const operation = form.get('operation')
   const id = form.get('id')
@@ -219,11 +221,36 @@ async function submitField(req: NextRequest, form: FormData) {
     requireThat(row.kind === 'work', 'Work order unavailable.', 404)
     const prior = db.prepare('SELECT entry FROM field_submissions WHERE account=? AND operation=?').get(user.id, operation)
     if (prior) {
-      requireThat(prior.entry === row.id, 'Submission already used.', 409)
+      const previous = entry(user.tenant, String(prior.entry))
+      requireThat(review ? previous?.kind === 'field-reviews' && previous.data.work === id : prior.entry === id, 'Submission already used.', 409)
+      return
+    }
+    requireThat((row.data.checklistVersion ?? '1') === version, 'The assignment checklist changed. Download it again.', 409)
+    if (review) {
+      requireThat(row.status === 'Completed', 'Only completed work can receive supplemental evidence.', 409)
+      const reviewData = { work: id, site: row.data.site, employee: user.scope, answers: input }
+      const checklist = { ...row, data: { ...row.data } }
+      for (const { phase, bytes } of photos) {
+        if (bytes) checklist.data[phase] = 'attached'
+      }
+      validateWorkChecklist(checklist, answers)
+      const reviewId = add(user.tenant, 'field-reviews', row.title, 'Pending', reviewData)
+      const evidence = entry(user.tenant, reviewId)!
+      for (const { phase, bytes } of photos) {
+        if (!bytes) continue
+        const fileId = randomUUID()
+        db.prepare('INSERT INTO files VALUES(?,?,?,?,?)').run(user.tenant, fileId, reviewId, 'image/jpeg', bytes)
+        evidence.data[phase] = fileId
+      }
+      db.prepare('UPDATE entries SET data=? WHERE tenant=? AND id=?').run(JSON.stringify(evidence.data), user.tenant, reviewId)
+      db.prepare('INSERT INTO field_submissions VALUES(?,?,?,?,?)').run(user.id, operation, user.tenant, reviewId, new Date().toISOString())
+      const notice = 'Supplemental evidence awaits review: ' + row.title
+      notify(user.tenant, { role: 'management' }, 'field-review:' + reviewId, notice)
+      notifySiteSupervisors(user.tenant, row.data.site, 'field-review:' + reviewId, notice)
+      audit(user.tenant, user.id, 'work:field-review-requested', reviewId)
       return
     }
     requireThat(row.status !== 'Completed', 'This work order already has a completion.', 409)
-    requireThat((row.data.checklistVersion ?? '1') === version, 'The assignment checklist changed. Download it again.', 409)
     for (const { phase, bytes } of photos) {
       if (!bytes) continue
       const fileId = randomUUID()
@@ -254,7 +281,7 @@ export async function POST(req: NextRequest) {
       try {
         form = await new Response(new Uint8Array(bytes), { headers: { 'Content-Type': req.headers.get('content-type')! } }).formData()
       } catch { throw new Rejected('Invalid upload.') }
-      if (form.get('action') === 'field-submit') return await submitField(req, form)
+      if (form.get('action') === 'field-submit' || form.get('action') === 'field-request-review') return await submitField(req, form)
       const expected = form.get('expectedWorkspace')
       if (expected !== null) requireThat(expected === getActor(req).id, 'Workspace changed in another tab. Reopen this page.', 409)
       const id = String(form.get('id') || '')
@@ -381,6 +408,7 @@ export async function POST(req: NextRequest) {
           requireThat(body.account === undefined || body.account === user.id, 'Sign in with the account that started this work.', 403)
           transition(user, id, body.status, body)
           break
+        case 'review-field-evidence': reviewFieldEvidence(user, id, body.decision, body.notes); break
         case 'sla-exception': exceptSla(user, id, body.reason); break
         case 'generate': return { count: generate(user) }
         case 'amend-contract': return { id: amendContract(user, id, body) }

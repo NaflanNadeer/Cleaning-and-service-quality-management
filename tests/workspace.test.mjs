@@ -8,7 +8,7 @@ import { createServer } from 'node:net'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright'
 import sharp from 'sharp'
-import { createHmac, randomUUID } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import pg from 'pg'
 
@@ -365,6 +365,13 @@ test('employee can reopen an encrypted field download offline and sync private p
   const create = async (module, fields) => (await owner.send({ action: 'create', module, ...fields })).id
   const customer = await create('customers', { title: 'Field customer', contact: 'Test contact', email: 'field-contact@example.test' })
   const site = await create('sites', { title: 'Field location', customer, kind: 'Site' })
+  const other = await create('sites', { title: 'Other field location', customer, kind: 'Site' })
+  const assigned = client()
+  const unassigned = client()
+  for (const [account, scope, address] of [[assigned, site, 'field-supervisor@example.test'], [unassigned, other, 'other-field-supervisor@example.test']]) {
+    await owner.send({ action: 'provision', role: 'supervisor', scope, email: address, password })
+    await account.send({ action: 'login', email: address, password })
+  }
   const employee = await create('workforce', { title: 'Assigned employee', email, team: 'Cleaning', site })
   const checklist = await create('checklists', { title: 'Field checklist', items: 'Clean floor\nbefore | Confirm before photo\nafter | Confirm after photo\nchoice | Issue found | Yes | No\nwhen | 4 | Yes | text | Describe the issue' })
   const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
@@ -374,6 +381,8 @@ test('employee can reopen an encrypted field download offline and sync private p
   await owner.send({ action: 'provision', role: 'employee', scope: employee, email, password })
   assert.equal((await owner.get('?field')).status, 403)
   const photo = await sharp({ create: { width: 5, height: 5, channels: 3, background: '#abcdef' } }).png().toBuffer()
+  const largePhoto = await sharp(randomBytes(1200 * 1000 * 3), { raw: { width: 1200, height: 1000, channels: 3 } }).png().toBuffer()
+  assert.ok(largePhoto.length > 3_000_000)
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', headless: true })
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } })
@@ -398,6 +407,7 @@ test('employee can reopen an encrypted field download offline and sync private p
     await page.getByRole('button', { name: 'Unlock', exact: true }).click()
     await page.locator('.field-task').filter({ hasText: 'Competing offline submission' }).getByRole('button', { name: 'Open checklist' }).click()
     await page.getByRole('checkbox').check()
+    await page.getByLabel('Before photo', { exact: true }).setInputFiles({ name: 'alternate.png', mimeType: 'image/png', buffer: largePhoto })
     await page.getByRole('button', { name: 'Save completion' }).click()
     await page.getByText('Pending sync').waitFor()
     await owner.send({ action: 'status', id: competing, status: 'In progress' })
@@ -421,8 +431,22 @@ test('employee can reopen an encrypted field download offline and sync private p
     await page.getByLabel('Offline passphrase').fill(password)
     await page.getByRole('button', { name: 'Unlock', exact: true }).click()
     await page.getByText('This work order already has a completion.').waitFor()
-    page.once('dialog', dialog => dialog.accept())
-    await page.getByRole('button', { name: 'Discard conflicting submission' }).click()
+    await page.getByRole('button', { name: 'Send for supervisor review' }).click()
+    await page.getByText('Supplemental evidence sent for supervisor review.').waitFor()
+    const scoped = await (await assigned.get()).json()
+    const review = scoped.entries.find(row => row.kind === 'field-reviews' && row.data.work === competing)
+    assert.equal(review.status, 'Pending')
+    assert.ok(scoped.notifications.some(row => row.id === 'field-review:' + review.id))
+    assert.equal((await assigned.get('?file=' + review.data.before)).status, 200)
+    assert.equal((await unassigned.get('?file=' + review.data.before)).status, 404)
+    const decision = { action: 'review-field-evidence', id: review.id, decision: 'Accepted', notes: 'Supplemental site photo verified.' }
+    await unassigned.send(decision, 404)
+    await assigned.send(decision)
+    await assigned.send(decision)
+    await assigned.send({ ...decision, decision: 'Dismissed' }, 409)
+    const finalEntries = (await (await owner.get()).json()).entries
+    assert.equal(finalEntries.find(row => row.id === review.id).status, 'Accepted')
+    assert.equal(finalEntries.find(row => row.id === competing).data.before, undefined)
     await page.getByRole('heading', { name: 'Submissions needing review' }).waitFor({ state: 'hidden' })
     const record = (await (await owner.get()).json()).entries.find(row => row.id === id)
     assert.equal(record.status, 'Completed')
