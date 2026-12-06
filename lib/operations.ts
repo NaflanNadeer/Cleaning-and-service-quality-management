@@ -110,10 +110,17 @@ function slaDeadline(tenant: string, data: Entry['data'], contract: Entry | unde
     sites.add(location)
     location = entry(tenant, location)?.data.parent ?? ''
   }
+  const applicable = slaOpens && slaCloses && slaWeekdays
+    ? entries(tenant).filter(row => row.status === 'Active' && ['closures', 'seasonal-hours'].includes(row.kind) && (!row.data.site || sites.has(row.data.site)))
+    : []
+  const specificity = new Map([...sites].map((id, index) => [id, index]))
   const hours = slaOpens && slaCloses && slaWeekdays ? {
     opens: slaOpens, closes: slaCloses, weekdays: slaWeekdays,
-    closures: entries(tenant).filter(row => row.kind === 'closures' && row.status === 'Active' && (!row.data.site || sites.has(row.data.site)))
-      .map(row => ({ start: row.data.start, end: row.data.end })),
+    closures: applicable.filter(row => row.kind === 'closures').map(row => ({ start: row.data.start, end: row.data.end })),
+    seasonal: applicable.filter(row => row.kind === 'seasonal-hours')
+      .sort((a, b) => (specificity.get(a.data.site) ?? sites.size) - (specificity.get(b.data.site) ?? sites.size) ||
+        b.data.start.localeCompare(a.data.start) || b.created.localeCompare(a.created) || a.id.localeCompare(b.id))
+      .map(({ data: { start, end, opens, closes, weekdays } }) => ({ start, end, opens, closes, weekdays })),
   } : undefined
   data.slaContract = contract.id
   data.slaDueAt = serviceDeadline(Date.now(), Number(minutes), hours)
@@ -156,6 +163,12 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
   let status = module.states[0]
   if (kind === 'sites' && data.parent) requireThat(entry(user.tenant, data.parent)?.data.customer === data.customer, 'Parent must belong to the same customer.')
   if (kind === 'closures') requireThat(data.end >= data.start, 'The last day cannot precede the first day.')
+  if (kind === 'seasonal-hours') {
+    const weekdays = data.weekdays.split(',').map(day => day.trim())
+    requireThat(data.end >= data.start && hourMinutes(data.closes) - hourMinutes(data.opens) >= 60 &&
+      weekdays.length <= 7 && weekdays.every(day => /^[1-7]$/.test(day)), 'Enter an ordered date range, a working window of at least one hour and valid ISO weekdays.')
+    data.weekdays = [...new Set(weekdays)].join(',')
+  }
   if (kind === 'schedules' && data.weekdays) {
     const days = data.weekdays.split(',').map(day => day.trim())
     requireThat(days.length <= 7 && days.every(day => /^[1-7]$/.test(day)), 'Use ISO weekdays from 1 (Monday) to 7 (Sunday), separated by commas.')
@@ -163,6 +176,8 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
   }
   if (kind === 'contracts') {
     requireThat(data.end >= data.start && Number(data.target) <= 100 && (!data.qualityTarget || Number(data.qualityTarget) <= 100), 'Check contract dates and SLA targets.')
+    if (data.renewalNoticeDays) requireThat(Number(data.renewalNoticeDays) <= 3650, 'Set a renewal notice period up to 3650 days.')
+    if (data.renewalActivation === 'Activate on effective date') requireThat(data.renewalDays, 'Set the automatic renewal term before enabling activation.')
     if (data.renewalDays) requireThat(Number(data.renewalDays) >= 1 && Number(data.renewalDays) <= 3650, 'Set a renewal term between 1 and 3650 days.')
     if (data.slaOpens || data.slaCloses || data.slaWeekdays) {
       const weekdays = data.slaWeekdays?.split(',').map(day => day.trim()) ?? []
@@ -587,7 +602,7 @@ export function notifyUpcomingAndOverdue(user: Actor) {
       }
     }
     if (row.kind === 'contracts' && row.status === 'Active') {
-      const lead = nextDay(today, 30)
+      const lead = nextDay(today, Number(row.data.renewalNoticeDays ?? 30))
       if (row.data.end <= lead && !row.data.successor) {
         if (row.data.end >= today && row.data.renewalDays && !row.data.automaticRenewalDeclined &&
           entry(user.tenant, row.data.site)?.status === 'Active' &&
@@ -605,6 +620,17 @@ export function notifyUpcomingAndOverdue(user: Actor) {
       const metrics = contractMetrics(row, rows, month, today)
       if (metrics.scheduled && metrics.onTime * 100 < Number(row.data.target) * metrics.scheduled) {
         notify(user.tenant, { role: 'management' }, 'sla-target:' + row.id + ':' + month, 'Month-to-date on-time service is below the target for ' + row.title + '.')
+      }
+    }
+    if (row.kind === 'contracts' && row.status === 'Draft' && row.data.automaticRenewal === 'true' &&
+      row.data.renewalActivation === 'Activate on effective date' && row.data.start <= today && row.data.end >= today) {
+      const previous = entry(user.tenant, row.data.previous)
+      if (previous?.kind === 'contracts' && previous.status === 'Active' && previous.data.successor === row.id &&
+        previous.data.end < today && entry(user.tenant, row.data.site)?.status === 'Active' &&
+        (!row.data.service || entry(user.tenant, row.data.service)?.status === 'Active')) {
+        transition(user, row.id, 'Active', {})
+        audit(user.tenant, user.id, 'contract:renew-automatic-activated', row.id)
+        notify(user.tenant, { role: 'management' }, 'contract-renewal-active:' + row.id, 'Contract renewal activated: ' + row.title)
       }
     }
     if (row.kind === 'assets' && row.status !== 'Retired' && date <= nextDay(today, 7)) {
@@ -879,7 +905,7 @@ export function amendContract(user: Actor, id: string, input: Record<string, unk
   const { start, reason } = input
   requireThat(typeof start === 'string' && start >= qatarDate() && start > prior.data.start && start <= prior.data.end &&
     typeof reason === 'string' && reason.trim() && reason.length <= 1000, 'Choose an effective date within the current contract term and enter a reason.')
-  const changed = ['end','amount','target','scope','qualityTarget','responseMinutes','correctionMinutes','urgentCorrectionMinutes','slaOpens','slaCloses','slaWeekdays','slaSupervisorMinutes','slaManagementMinutes','slaEscalationMinutes','renewalDays']
+  const changed = ['end','amount','target','scope','qualityTarget','responseMinutes','correctionMinutes','urgentCorrectionMinutes','slaOpens','slaCloses','slaWeekdays','slaSupervisorMinutes','slaManagementMinutes','slaEscalationMinutes','renewalDays','renewalNoticeDays','renewalActivation']
   const changes = Object.fromEntries(changed.filter(key => Object.hasOwn(input, key)).map(key => [key, input[key]]))
   const nextId = create(user, 'contracts', { ...prior.data, ...changes, start, title: prior.title })
   const next = accessible(user, nextId)

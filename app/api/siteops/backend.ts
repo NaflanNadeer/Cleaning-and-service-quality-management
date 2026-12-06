@@ -15,6 +15,7 @@ import { actor, hash, matches, passwordHash, startSession } from '../../../lib/a
 import { audit, db, entries, entry, transaction } from '../../../lib/db'
 import { accessible, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, recordSupplierRefund, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, visible } from '../../../lib/operations'
 
+import { contractMetrics } from '../../../lib/contract-metrics'
 import { qatarDate } from '../../../lib/catalog'
 import { subscription } from '../../../lib/subscriptions'
 
@@ -39,7 +40,8 @@ function errorResponse(error: unknown) {
   console.error(error)
   return json({ error: 'The operation could not be completed.' }, 500)
 }
-function csv(value: string) {
+function csv(value: string | number) {
+  if (typeof value === 'number') return String(value)
   const safe = /^[\s]*[=+@\-\t\r]/.test(value) ? "'" + value : value
   return '"' + safe.replaceAll('"', '""') + '"'
 }
@@ -66,9 +68,10 @@ export async function GET(req: NextRequest) {
     if (file) {
       const stored = db.prepare('SELECT entry,media,content FROM files WHERE tenant=? AND id=?').get(user.tenant, file) as { entry: string; media: string; content: Uint8Array } | undefined
       requireThat(stored, 'File unavailable.', 404)
-      accessible(user, stored.entry)
-      requireThat(workspaceRole(user) !== 'finance-officer', 'File unavailable.', 404)
-      return new Response(new Uint8Array(stored.content), { headers: { 'Content-Type': stored.media, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', ...(stored.media === 'application/pdf' ? { 'Content-Disposition': 'attachment; filename="safety-document.pdf"' } : {}) } })
+      const record = accessible(user, stored.entry)
+      requireThat(workspaceRole(user) !== 'finance-officer' && (record.kind !== 'contracts' || isManager(user)), 'File unavailable.', 404)
+      const fileName = record.kind === 'contracts' ? 'service-agreement.pdf' : 'safety-document.pdf'
+      return new Response(new Uint8Array(stored.content), { headers: { 'Content-Type': stored.media, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', ...(stored.media === 'application/pdf' ? { 'Content-Disposition': 'attachment; filename="' + fileName + '"' } : {}) } })
     }
     if (qr) {
       requireThat(isManager(user), 'Permission denied.', 403)
@@ -98,6 +101,34 @@ export async function GET(req: NextRequest) {
       }
       return json(download)
     }
+    if (query.has('contract-report')) {
+      requireThat(isManager(user) || workspaceRole(user) === 'finance-officer', 'Permission denied.', 403)
+      const report = query.get('contract-report')
+      requireThat(report === 'renewals' || report === 'contribution', 'Choose a contract report.')
+      const contracts = rows.filter(row => row.kind === 'contracts')
+      const today = qatarDate()
+      const month = query.get('month') ?? today.slice(0, 7)
+      if (report === 'contribution') requireThat(/^\d{4}-(0[1-9]|1[0-2])$/.test(month), 'Choose a valid reporting month.')
+      const records = new Map(rows.map(row => [row.id, row]))
+      const values = report === 'renewals' ? [
+        ['Contract', 'Location', 'Status', 'Effective date', 'End date', 'Notice days', 'Renewal status'],
+        ...contracts.filter(row => ['Active', 'Expired'].includes(row.status) && !row.data.supersededFrom)
+          .sort((a, b) => a.data.end.localeCompare(b.data.end))
+          .map(row => [row.title, records.get(row.data.site)?.title ?? '', row.status, row.data.start, row.data.end,
+            row.data.renewalNoticeDays ?? '30', records.get(row.data.successor)?.status ?? '']),
+      ] : [
+        ['Contract', 'Location', 'Month', 'Monthly value (QAR)', 'Recorded costs (QAR)', 'Estimated contribution (QAR)', 'Scheduled', 'On time'],
+        ...contracts.filter(row => ['Active', 'Expired'].includes(row.status)).map(row => {
+          const metrics = contractMetrics(row, rows, month, today)
+          return [row.title, records.get(row.data.site)?.title ?? '', month, Number(row.data.amount), metrics.costs / 100,
+            metrics.contribution === null ? '' : metrics.contribution / 100, metrics.scheduled, metrics.onTime]
+        }),
+      ]
+      return new Response(values.map(line => line.map(csv).join(',')).join('\r\n'), { headers: {
+        'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="siteops-contract-' + report + '.csv"',
+        'Cache-Control': 'private, no-store',
+      } })
+    }
     if (query.has('csv')) {
       requireThat(isManager(user), 'Permission denied.', 403)
       const values = [['Type', 'Title', 'Status', 'Created'], ...rows.filter(row => ['work','inspections','corrections','requests'].includes(row.kind)).map(row => [row.kind, row.title, row.status, row.created])]
@@ -123,6 +154,10 @@ export async function GET(req: NextRequest) {
           return { ...row, data: { site: data.site, priority: data.priority, details: data.details, ...(data.resolution ? { resolution: data.resolution } : {}) } }
         }
         if (!isManager(user) && row.kind === 'workforce') return { ...row, data: { team: data.team, site: data.site } }
+        if (!isManager(user) && row.kind === 'contracts') {
+          const { attachment, ...contract } = data
+          return { ...row, data: contract }
+        }
         if (workspaceRole(user) === 'finance-officer' && row.kind === 'work') {
           return { ...row, data: { site: data.site, date: data.date, ...(data.completedAt ? { completedAt: data.completedAt } : {}) } }
         }
@@ -224,7 +259,9 @@ export async function POST(req: NextRequest) {
       if (expected !== null) requireThat(expected === getActor(req).id, 'Workspace changed in another tab. Reopen this page.', 409)
       const id = String(form.get('id') || '')
       const file = form.get('file')
-      if (form.get('action') === 'safety-attachment') {
+      const attachmentAction = form.get('action')
+      if (attachmentAction === 'safety-attachment' || attachmentAction === 'contract-attachment') {
+        const contract = attachmentAction === 'contract-attachment'
         const user = getActor(req)
         requireThat(isManager(user), 'Permission denied.', 403)
         requireThat(file instanceof File && file.size <= 3_000_000, 'Choose a PDF up to 3 MB.')
@@ -234,15 +271,15 @@ export async function POST(req: NextRequest) {
           const current = getActor(req)
           requireThat(current.id === user.id && isManager(current), 'Permission denied.', 403)
           const row = accessible(current, id)
-          requireThat(row.kind === 'safety-documents' && row.status === 'Draft', 'A PDF can only be changed on a draft safety document.')
+          requireThat(row.kind === (contract ? 'contracts' : 'safety-documents') && row.status === 'Draft', 'A PDF can only be changed while this record is a draft.')
           const fileId = randomUUID()
           const previous = row.data.attachment
           row.data.attachment = fileId
-          row.data.preparedBy = current.id
+          if (!contract) row.data.preparedBy = current.id
           db.prepare('INSERT INTO files VALUES(?,?,?,?,?)').run(current.tenant, fileId, id, 'application/pdf', bytes)
           db.prepare('UPDATE entries SET data=? WHERE tenant=? AND id=?').run(JSON.stringify(row.data), current.tenant, id)
           if (previous) db.prepare('DELETE FROM files WHERE tenant=? AND id=?').run(current.tenant, previous)
-          audit(current.tenant, current.id, 'safety:attachment', id)
+          audit(current.tenant, current.id, contract ? 'contract:attachment' : 'safety:attachment', id)
         })
         return json({ ok: true })
       }

@@ -7,15 +7,18 @@ export function hourMinutes(value: string) {
   const [hour, minutes] = value.split(':').map(Number)
   return hour * 60 + minutes
 }
-export type ServiceHours = { opens: string; closes: string; weekdays: string; closures: { start: string; end: string }[] }
+type WeeklyHours = { opens: string; closes: string; weekdays: string }
+type CalendarRange = { start: string; end: string }
+export type ServiceHours = WeeklyHours & { closures: CalendarRange[]; seasonal?: (WeeklyHours & CalendarRange)[] }
 export function serviceDeadline(from: number, minutes: number, hours?: ServiceHours) {
   if (!hours) return new Date(from + minutes * minute).toISOString()
-  const start = hourMinutes(hours.opens) * minute
-  const end = hourMinutes(hours.closes) * minute
-  const days = new Set(hours.weekdays.split(',').map(Number))
-  const closures = hours.closures.map(({ start, end }) => ({
-    first: Date.parse(start + 'T00:00:00Z'), last: Date.parse(end + 'T00:00:00Z'),
-  }))
+  const calendarDate = (value: string) => Date.parse(value + 'T00:00:00Z')
+  const window = ({ opens, closes, weekdays }: WeeklyHours) => ({
+    opens: hourMinutes(opens) * minute, closes: hourMinutes(closes) * minute, days: new Set(weekdays.split(',').map(Number)),
+  })
+  const standard = window(hours)
+  const seasonal = hours.seasonal?.map(rule => ({ ...window(rule), first: calendarDate(rule.start), last: calendarDate(rule.end) })) ?? []
+  const closures = hours.closures.map(({ start, end }) => ({ first: calendarDate(start), last: calendarDate(end) }))
   const local = from + qatarOffset
   let midnight = Math.floor(local / day) * day
   let remaining = minutes * minute
@@ -25,9 +28,10 @@ export function serviceDeadline(from: number, minutes: number, hours?: ServiceHo
       midnight = blockedUntil + day
       continue
     }
-    if (days.has(new Date(midnight).getUTCDay() || 7)) {
-      const opensAt = Math.max(midnight + start, local)
-      const available = midnight + end - opensAt
+    const hoursToday = seasonal.find(rule => midnight >= rule.first && midnight <= rule.last) ?? standard
+    if (hoursToday.days.has(new Date(midnight).getUTCDay() || 7)) {
+      const opensAt = Math.max(midnight + hoursToday.opens, local)
+      const available = midnight + hoursToday.closes - opensAt
       if (available >= remaining) return new Date(opensAt + remaining - qatarOffset).toISOString()
       if (available > 0) remaining -= available
     }

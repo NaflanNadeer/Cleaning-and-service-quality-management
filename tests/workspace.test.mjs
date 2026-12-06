@@ -338,6 +338,7 @@ test('site supervisor can review child sites and cannot cross site boundaries', 
   const child = await create('sites', { title: 'Assigned room', customer, kind: 'Room', parent: root })
   const second = await create('sites', { title: 'Second assigned site', customer, kind: 'Site' })
   const other = await create('sites', { title: 'Unassigned site', customer, kind: 'Site' })
+
   const request = { title: 'Review service', priority: 'Urgent', details: 'Synthetic customer request' }
   const allowed = await create('requests', { ...request, site: child })
   const denied = await create('requests', { ...request, site: other })
@@ -559,6 +560,10 @@ test('contract SLA snapshots responses, exceptions and quality without exposing 
   const root = await create('sites', { title: 'Contract site', customer, kind: 'Site' })
   const child = await create('sites', { title: 'Contract room', customer, kind: 'Room', parent: root })
   const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const hours = { title: 'Ramadan service hours', site: root, start: date, end: date, opens: '09:00', closes: '14:00', weekdays: '1,2,3,4,7' }
+  const seasonal = await create('seasonal-hours', hours)
+  assert.ok(seasonal)
+  await owner.send({ action: 'create', module: 'seasonal-hours', ...hours, closes: '09:30' }, 400)
   const contract = await create('contracts', { title: 'Service agreement', site: root, start: date, end: date, target: '98', qualityTarget: '95', responseMinutes: '30', correctionMinutes: '60', urgentCorrectionMinutes: '20', amount: '1000.00', scope: 'Cleaning' })
   await owner.send({ action: 'status', id: contract, status: 'Active' })
   const request = await create('requests', { title: 'Contract request', site: child, priority: 'Urgent', details: 'Follow up with the customer.' })
@@ -589,6 +594,10 @@ test('Vercel scheduler requires its secret and can run scheduled jobs', { skip: 
   const contracts = async () => (await (await owner.get()).json()).entries.filter(row => row.data.previous === contract)
   const child = await create('sites', { title: 'Renewal room', customer, kind: 'Room', parent: site })
   const other = await create('sites', { title: 'Unassigned site', customer, kind: 'Site' })
+  const yesterday = formatter.format(Date.now() - 86400000)
+  const autoContract = await create('contracts', { title: 'Automatic activation', site: other, start: yesterday, end: date, target: '98', amount: '1000.00', scope: 'Cleaning', renewalDays: '30', renewalNoticeDays: '0', renewalActivation: 'Activate on effective date' })
+  await owner.send({ action: 'status', id: autoContract, status: 'Active' })
+  const allContracts = async () => (await (await owner.get()).json()).entries.filter(row => row.kind === 'contracts')
   const supervisor = client()
   const excluded = client()
   const password = 'synthetic-renewal-password'
@@ -616,10 +625,17 @@ test('Vercel scheduler requires its secret and can run scheduled jobs', { skip: 
   assert.equal(proposal.status, 'Draft')
   assert.equal(proposal.data.start, formatter.format(Date.now() + 86400000))
   assert.equal(proposal.data.end, formatter.format(Date.now() + 30 * 86400000))
+  const scheduledContracts = await allContracts()
+  const parent = scheduledContracts.find(row => row.id === autoContract)
+  const autoDraft = scheduledContracts.find(row => row.data.previous === autoContract)
+  assert.equal(autoDraft.status, 'Draft')
+  await fixture('UPDATE entries SET data=? WHERE id=? RETURNING id', JSON.stringify({ ...parent.data, end: yesterday }), parent.id)
+  await fixture('UPDATE entries SET data=? WHERE id=? RETURNING id', JSON.stringify({ ...autoDraft.data, start: date }), autoDraft.id)
   await owner.send({ action: 'status', id: proposal.id, status: 'Cancelled' })
   await owner.send({ action: 'status', id: proposal.id, status: 'Active' }, 400)
   assert.equal((await fetch(base + '/api/cron', { headers: { Authorization: 'Bearer test-cron-secret' } })).status, 200)
   assert.deepEqual((await contracts()).map(row => row.status), ['Cancelled'])
+  assert.equal((await allContracts()).find(row => row.id === autoDraft.id).status, 'Active')
   const notices = async account => (await (await account.get()).json()).notifications.filter(item => item.id.startsWith('sla-') && item.id.endsWith(request))
   assert.deepEqual((await notices(supervisor)).map(item => item.id), ['sla-site-supervisor:' + request])
   assert.equal((await notices(excluded)).length, 0)
@@ -679,6 +695,12 @@ test('delegated workspace roles enforce distinct read and write permissions', as
   }
   const cost = await create('costs', { title: 'Finance entry', contract, date, amount: '5.00' }, finance)
   assert.ok(cost)
+  const contribution = await finance.get('?contract-report=contribution&month=' + date.slice(0, 7))
+  assert.equal(contribution.status, 200)
+  assert.match(await contribution.text(), /Estimated contribution/)
+  assert.equal((await finance.get('?contract-report=contribution&month=2026-13')).status, 400)
+  assert.equal((await auditor.get('?contract-report=renewals')).status, 403)
+  assert.equal((await finance.get('?contract-report=renewals')).status, 200)
   await finance.send({ action: 'stock', id: supply, amount: 1, reason: 'Invalid access' }, 403)
   await inventory.send({ action: 'stock', id: supply, amount: 3, reason: 'Stock received' })
   await inventory.send({ action: 'create', module: 'costs', title: 'Unauthorized' }, 403)
@@ -699,6 +721,11 @@ test('Qatar SLA deadlines skip closed dates and non-working hours', async () => 
   assert.equal(serviceDeadline(Date.parse('2026-12-04T07:00:00Z'), 120, hours), '2026-12-07T07:00:00.000Z')
   assert.equal(serviceDeadline(Date.parse('2026-12-07T13:30:00Z'), 60, hours), '2026-12-08T05:30:00.000Z')
   assert.equal(serviceDeadline(Date.parse('2026-12-04T07:00:00Z'), 120), '2026-12-04T09:00:00.000Z')
+  const seasonal = { start: '2026-12-07', end: '2026-12-07', opens: '10:00', closes: '15:00', weekdays: '1' }
+  const seasonalHours = { ...hours, seasonal: [seasonal] }
+  assert.equal(serviceDeadline(Date.parse('2026-12-07T06:00:00Z'), 120, seasonalHours), '2026-12-07T09:00:00.000Z')
+  assert.equal(serviceDeadline(Date.parse('2026-12-07T11:00:00Z'), 120, seasonalHours), '2026-12-08T06:00:00.000Z')
+  assert.equal(serviceDeadline(Date.parse('2026-12-07T06:00:00Z'), 120, { ...seasonalHours, closures: [seasonal] }), '2026-12-08T07:00:00.000Z')
 })
 
 test('multi-line purchase receipts and matched supplier invoices preserve quantities and totals', async () => {
@@ -824,7 +851,18 @@ test('contract amendments preserve recorded SLA terms and apply to new requests'
     title: 'Service agreement', site, start: formatter.format(Date.now() - 86400000), end: formatter.format(Date.now() + 86400000),
     target: '98', responseMinutes: '30', amount: '1000.00', scope: 'Cleaning',
   })
+  const attachment = new FormData()
+  attachment.set('action', 'contract-attachment')
+  attachment.set('id', contract)
+  attachment.set('file', new Blob(['%PDF-1.7\n%%EOF'], { type: 'application/pdf' }), 'service-agreement.pdf')
+  await owner.send(attachment)
+  const { data: initial } = (await (await owner.get()).json()).entries.find(row => row.id === contract)
+  const document = await owner.get('?file=' + initial.attachment)
+  assert.equal(document.status, 200)
+  assert.equal(document.headers.get('content-disposition'), 'attachment; filename="service-agreement.pdf"')
+  assert.equal((await fetch(base + '/api/siteops?file=' + initial.attachment)).status, 401)
   await owner.send({ action: 'status', id: contract, status: 'Active' })
+  await owner.send(attachment, 400)
   const request = fields => create('requests', { site, priority: 'Urgent', details: 'Follow up with the customer.', ...fields })
   const original = await request({ title: 'Original request' })
   const amendment = { action: 'amend-contract', id: contract, start: today, reason: 'Extended response window', responseMinutes: '90' }
@@ -837,6 +875,7 @@ test('contract amendments preserve recorded SLA terms and apply to new requests'
   const rows = (await (await owner.get()).json()).entries
   assert.equal(rows.find(row => row.id === contract).data.supersededFrom, today)
   assert.equal(rows.find(row => row.id === version.id).data.version, '2')
+  assert.equal(rows.find(row => row.id === version.id).data.attachment, undefined)
   assert.equal(rows.find(row => row.id === original).data.slaContract, contract)
   assert.equal(rows.find(row => row.id === latest).data.slaContract, version.id)
 })
