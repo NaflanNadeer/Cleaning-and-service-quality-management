@@ -24,6 +24,8 @@ type Snapshot = {
   accounts: { id: string; email: string; role: string; active: number; pending: number; assignable: boolean }[]
   permissions?: WorkspacePermissions
   operationalReports?: OperationalReport[]
+  accountingIntegration?: boolean
+  googleLinked?: boolean
   events: { action: string; entry: string; at: string }[]
   notifications: { id: string; message: string; created: string; read: number }[]
   billing?: { checkout: boolean; invoices: { id: string; plan: string; amount: number; period: string; paid: string | null }[] }
@@ -32,13 +34,14 @@ type Snapshot = {
   scopedSite?: string
   subscription?: { plan: string; monthlyQar: number; sites: number; employees: number; trial: boolean; trialEnd: number | null }
 }
-function OperationalExportForm({ reports, today }: { reports: OperationalReport[]; today: string }) {
+function OperationalExportForm({ reports, today, locale }: { reports: OperationalReport[]; today: string; locale: Locale }) {
+  const t = (value: string) => translate(locale, value)
   const firstDay = new Date(Date.parse(today) - 29 * 86_400_000).toISOString().slice(0, 10)
   return <form className="form" method="get" action={endpoint}>
-    <label>Report<select name="operational-report" required>{reports.map(report => <option key={report} value={report}>{operationalReportLabels[report]}</option>)}</select></label>
-    <label>From<input name="from" type="date" required defaultValue={firstDay} /></label>
-    <label>Through<input name="through" type="date" required defaultValue={today} /></label>
-    <button className="button primary"><ArrowDownToLine size={17} />Download CSV</button>
+    <label>{t('Report')}<select name="operational-report" required>{reports.map(report => <option key={report} value={report}>{t(operationalReportLabels[report])}</option>)}</select></label>
+    <label>{t('From')}<input name="from" type="date" required defaultValue={firstDay} /></label>
+    <label>{t('Through')}<input name="through" type="date" required defaultValue={today} /></label>
+    <button className="button primary"><ArrowDownToLine size={17} />{t('Download CSV')}</button>
   </form>
 }
 
@@ -140,6 +143,9 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   const [selectionRole, setSelectionRole] = useState('employee')
   const [roleEditor, setRoleEditor] = useState<string>()
   const [newQr, setNewQr] = useState(0)
+  const [googleSignIn, setGoogleSignIn] = useState(false)
+  const [googleVerify, setGoogleVerify] = useState(false)
+  const [accountingKey, setAccountingKey] = useState<{ account: string; key: string }>()
   const [reportMonth, setReportMonth] = useState(qatarDate().slice(0, 7))
   const [siteFilter, setSiteFilter] = useState('')
   const [pendingIds, setPendingIds] = useState<string[]>([])
@@ -170,6 +176,13 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
     let cancelled = false
     async function boot() {
       try {
+        const external = new URLSearchParams(window.location.search).get('external')
+        if (external) {
+          setGoogleVerify(external === 'verify')
+          if (external === 'failed') setError('Google sign-in failed. Link Google from your profile first.')
+          if (external === 'linked') setNotice('Google account linked.')
+          window.history.replaceState({}, '', '/')
+        }
         const billingReturn = new URLSearchParams(window.location.search).get('billing')
         if (billingReturn === 'submitted' || billingReturn === 'cancelled') {
           setPage('settings')
@@ -187,7 +200,11 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         const signedIn = await load()
         if (!signedIn && !cancelled) {
           const response = await fetch(endpoint + '?capabilities', { cache: 'no-store' })
-          if (response.ok && !cancelled) setEmailRecovery(!!(await response.json()).recoveryEmail)
+          if (response.ok && !cancelled) {
+            const capabilities = await response.json()
+            setEmailRecovery(!!capabilities.recoveryEmail)
+            setGoogleSignIn(!!capabilities.googleSignIn)
+          }
         }
         if (!signedIn && !cancelled && demoEnabled && new URLSearchParams(window.location.search).get('demo') === '1') {
           window.history.replaceState({}, '', '/')
@@ -326,6 +343,15 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
     }}><label>Email address<input name="email" type="email" required maxLength={254} autoComplete="email" /></label>{error && <div className="alert" role="alert">{t(error)}</div>}
     <button className="button primary" disabled={busy}>Send reset link</button><button className="text-button" type="button" onClick={() => { setError(''); setRequestReset(false) }}>Back to sign in</button></form>
   </div></main></div>
+  if (googleVerify) return <main className="auth-main"><div className="auth-card">{localeButton}<h1>{t('Authenticator code')}</h1>
+    {error && <div className="alert" role="alert">{t(error)}</div>}
+    <form className="form" onSubmit={event => {
+      event.preventDefault()
+      void run({ action: 'finish-google-login', ...formValues(event.currentTarget) }, () => setGoogleVerify(false), '')
+    }}><label>{t('Authenticator code')}<input name="code" inputMode="numeric" pattern="[0-9]{6}" required /></label>
+    <button className="button primary" disabled={busy}>{t('Sign in')}</button>
+    <button type="button" className="button secondary" onClick={() => setGoogleVerify(false)}>{t('Cancel')}</button></form>
+  </div></main>
   if (!snapshot) return <div className="auth">
     <aside className="auth-story"><Brand /><div><span className="eyebrow">CLEANING OPERATIONS SOFTWARE</span><h1>{t('Every service.')}<br /><em>{t('Verified.')}</em></h1><p>Plan work, verify service quality, and keep customers informed from one workspace.</p></div><span>Designed for Qatar · Asia/Qatar · QAR</span></aside>
     <main className="auth-main"><div className="auth-card">{localeButton}<a href="/field" className="button secondary locale-button">Offline assignments</a><h1>{t(register ? 'Create a workspace' : 'Welcome to SiteOps')}</h1><p>{t(register ? 'Set up your company’s operations workspace.' : 'Sign in to your cleaning operations workspace.')}</p>
@@ -338,6 +364,9 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         {error && <div className="alert" role="alert">{t(error)}</div>}
         <button className="button primary" disabled={busy}>{t(register ? 'Create workspace' : 'Sign in')} <ArrowRight size={17} /></button>
       </form>
+      {googleSignIn && !register && <button className="button secondary" disabled={busy} onClick={() =>
+        void run({ action: 'google-login' }, result => { window.location.assign(String(result.url)) }, '')
+      }>{t('Continue with Google')}</button>}
       <button className="text-button" onClick={() => { setRegister(!register); setError('') }}>{t(register ? 'Already have an account? Sign in' : 'New to SiteOps? Create a workspace')}</button>
       {emailRecovery && !register && <button className="text-button" onClick={() => { setError(''); setNotice(''); setRequestReset(true) }}>Forgot password?</button>}
       {demoEnabled && <button className="button secondary demo-button" disabled={busy} onClick={() => void run({ action: 'demo' }, undefined, '')}><Sparkles size={16} /> Explore demo workspace</button>}
@@ -508,6 +537,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         <label>Notify site supervisors after breach (minutes)<input name="slaSupervisorMinutes" type="number" min={0} max={43200} defaultValue={row.data.slaSupervisorMinutes} /></label>
         <label>Notify management after breach (minutes)<input name="slaManagementMinutes" type="number" min={0} max={43200} defaultValue={row.data.slaManagementMinutes} /></label>
         <label>Escalate to owners after breach (minutes)<input name="slaEscalationMinutes" type="number" min={1} max={43200} defaultValue={row.data.slaEscalationMinutes} /></label>
+        <label>Monthly cost budget (QAR)<input name="monthlyBudget" inputMode="decimal" defaultValue={row.data.monthlyBudget} /></label>
         <label>Amendment reason<textarea name="reason" required maxLength={1000} /></label>
         <button className="button secondary" disabled={busy}>Create amendment draft</button>
       </form>}
@@ -647,8 +677,8 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         <button key={review.id} className="button secondary" onClick={() => setSelected(review.id)}>Supplemental evidence · {review.status}</button>
       )}
       {row.kind === 'field-reviews' && (manager || supervisor) && <section className="action-form">
-          <h3>Supplemental field evidence</h3>
-          <button className="button secondary" onClick={() => setSelected(row.data.work)}>Open original completion</button>
+          <h3>{t('Supplemental field evidence')}</h3>
+          <button className="button secondary" onClick={() => setSelected(row.data.work)}>{t('Open original completion')}</button>
           <dl className="record-data">{checklistFields(entries.find(work => work.id === row.data.work)?.data.items ?? '').map((field, index) => {
             const answer: unknown = JSON.parse(row.data.answers)[index]
             return answer === null ? null : <div key={index}><dt>{field.title}</dt><dd>{answer === true ? 'Confirmed' : String(answer ?? '')}</dd></div>
@@ -701,12 +731,12 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           <section className="panel table-panel"><div className="toolbar"><div className="search"><Search size={17} /><input aria-label={'Search ' + module.label} placeholder={'Search ' + module.label.toLowerCase() + '…'} value={search} onChange={event => setSearch(event.target.value)} /></div><select aria-label="Filter by status" value={status} onChange={event => setStatus(event.target.value)}><option value="">{t('All statuses')}</option>{module.states.map(value => <option key={value} value={value}>{t(value)}</option>)}</select>{siteFilter && <button className="button secondary" onClick={() => setSiteFilter('')}><MapPin size={15} />{named(siteFilter)} <X size={14} /></button>}</div>{table(shown, current === 'work')}</section>
         </>}
         {current === 'operational-reports' && exports.length > 0 && <><div className="page-heading">
-          <div><h1>Operational exports</h1><p>Download records for a selected period.</p></div>
-        </div><section className="panel operator-form"><OperationalExportForm reports={exports} today={today} /></section></>}
-        {current === 'reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> MANAGEMENT</div><h1>{t('Reports')}</h1><p>Review operational activity and recorded contract costs.</p></div><div className="heading-actions"><button className="button secondary" onClick={() => window.print()}>{t('Print report')}</button>{manager && <a className="button primary" href={endpoint + '?csv'}><ArrowDownToLine size={17} /> Download service CSV</a>}{(manager || user.role === 'finance-officer') && <a className="button secondary" href={endpoint + '?contract-report=renewals'}><ArrowDownToLine size={17} /> Download renewal CSV</a>}</div></div><section className="panel"><div className="panel-heading"><div><h2>{t('Service delivery')}</h2><p>{t('Scheduled and completed work orders')}</p></div><select value={period} aria-label="Reporting period" onChange={event => setPeriod(Number(event.target.value))}><option value={7}>{t('Last 7 days')}</option><option value={14}>{t('Last 14 days')}</option></select></div>{reportChart()}<div className="legend"><span><i /> Scheduled</span><span><i /> Completed</span></div></section><section className="panel table-panel"><div className="panel-heading"><div><h2>{t('Contract values and costs')}</h2><p>Monthly scheduled revenue less recorded costs. The estimate is shown for months covered by the full contract term.</p></div><label>Month <input type="month" value={reportMonth} onChange={event => { if (event.target.value) setReportMonth(event.target.value) }} /></label>{(manager || user.role === 'finance-officer') && <a className="button secondary" href={endpoint + '?contract-report=contribution&month=' + encodeURIComponent(reportMonth)}><ArrowDownToLine size={17} /> Download contribution CSV</a>}</div><div className="table-scroll"><table><thead><tr><th>{t('Contract')}</th><th>{t('Monthly value')}</th><th>{t('Recorded costs')}</th><th>Estimated contribution</th><th>Completed on time</th><th>{t('Renewal')}</th></tr></thead><tbody>{rows('contracts').map(contract => {
+          <div><h1>{t('Operational exports')}</h1><p>{t('Download records for a selected period.')}</p></div>
+        </div><section className="panel operator-form"><OperationalExportForm reports={exports} today={today} locale={locale} /></section></>}
+        {current === 'reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> MANAGEMENT</div><h1>{t('Reports')}</h1><p>Review operational activity and recorded contract costs.</p></div><div className="heading-actions"><button className="button secondary" onClick={() => window.print()}>{t('Print report')}</button>{manager && <a className="button primary" href={endpoint + '?csv'}><ArrowDownToLine size={17} /> Download service CSV</a>}{(manager || user.role === 'finance-officer') && <a className="button secondary" href={endpoint + '?contract-report=renewals'}><ArrowDownToLine size={17} /> Download renewal CSV</a>}</div></div><section className="panel"><div className="panel-heading"><div><h2>{t('Service delivery')}</h2><p>{t('Scheduled and completed work orders')}</p></div><select value={period} aria-label="Reporting period" onChange={event => setPeriod(Number(event.target.value))}><option value={7}>{t('Last 7 days')}</option><option value={14}>{t('Last 14 days')}</option></select></div>{reportChart()}<div className="legend"><span><i /> Scheduled</span><span><i /> Completed</span></div></section><section className="panel table-panel"><div className="panel-heading"><div><h2>{t('Contract values and costs')}</h2><p>{t('Scheduled revenue and cost budgets are prorated across the contract term. Cash receipts and recorded costs are shown separately.')}</p></div><label>Month <input type="month" value={reportMonth} onChange={event => { if (event.target.value) setReportMonth(event.target.value) }} /></label>{(manager || user.role === 'finance-officer') && <a className="button secondary" href={endpoint + '?contract-report=contribution&month=' + encodeURIComponent(reportMonth)}><ArrowDownToLine size={17} /> Download contribution CSV</a>}</div><div className="table-scroll"><table><thead><tr><th>{t('Contract')}</th><th>{t('Scheduled revenue')}</th><th>{t('Cash received')}</th><th>{t('Cost budget')}</th><th>{t('Recorded costs')}</th><th>{t('Estimated contribution')}</th><th>{t('Margin')}</th><th>Completed on time</th><th>{t('Renewal')}</th></tr></thead><tbody>{rows('contracts').map(contract => {
           const metrics = contractMetrics(contract, entries, reportMonth, today)
           const percentage = metrics.scheduled ? Math.round(100 * metrics.onTime / metrics.scheduled) + '% · Target ' + contract.data.target + '%' : '—'
-          return <tr key={contract.id}><td>{contract.title}</td><td>{currency(toMinor(contract.data.amount) / 100)}</td><td>{currency(metrics.costs / 100)}</td><td>{metrics.contribution === null ? '—' : currency(metrics.contribution / 100)}</td><td>{percentage}</td><td>{displayDate(contract.data.end)}</td></tr>
+          return <tr key={contract.id}><td>{contract.title}</td><td>{metrics.revenue === null ? '—' : currency(metrics.revenue / 100)}</td><td>{currency(metrics.cash / 100)}</td><td>{metrics.budget === null ? '—' : currency(metrics.budget / 100)}</td><td>{currency(metrics.costs / 100)}</td><td>{metrics.contribution === null ? '—' : currency(metrics.contribution / 100)}</td><td>{metrics.margin === null ? '—' : metrics.margin.toFixed(1) + '%'}</td><td>{percentage}</td><td>{displayDate(contract.data.end)}</td></tr>
         })}</tbody></table></div>{!rows('contracts').length && <div className="empty">Add a contract to see financial records.</div>}</section></>}
         {current === 'service-reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> SERVICE PERFORMANCE</div><h1>{t('Service reports')}</h1><p>{t('Published service summaries for customer locations.')}</p></div>{manager && <button className="button primary" onClick={() => open('publish-report')}><Plus size={18} /> Publish report</button>}</div><section className="panel table-panel">{rows('service-reports').length ? <div className="table-scroll"><table><thead><tr><th>{t('Location')}</th><th>{t('Period')}</th><th>{t('Work completed')}</th><th>Inspections</th><th>{t('Quality score')}</th><th>{t('SLA compliance')}</th><th>{t('Download')}</th></tr></thead><tbody>{rows('service-reports').map(report => <tr key={report.id}><td>{report.data.location}</td><td>{displayDate(report.data.start)} – {displayDate(report.data.end)}</td><td>{report.data.completed} / {report.data.scheduled}</td><td>{report.data.inspections}</td><td>{report.data.average}</td><td>{report.data.slaMet === undefined ? '—' : t('Met') + ' ' + report.data.slaMet + ' · ' + t('Missed') + ' ' + report.data.slaMissed}</td><td><a className="button secondary" href={endpoint + '?report-pdf=' + encodeURIComponent(report.id) + '&language=' + locale}><ArrowDownToLine size={15} /> PDF</a></td></tr>)}</tbody></table></div> : <div className="empty"><FileCheck2 size={26} /><strong>{t('No published reports')}</strong></div>}</section></>}
         {current === 'intelligence' && <><div className="page-heading"><div><div className="eyebrow"><i /> MANAGEMENT</div><h1>Operations intelligence</h1><p>Analyze actual workload, service quality and stock levels across your locations.</p></div></div>
@@ -740,6 +770,19 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           {roleEditor && <CustomRoleForm key={roleEditor} role={customRoles.find(item => item.id === roleEditor)} busy={busy} onSave={fields => {
             void run({ action: 'save-custom-role', id: roleEditor === 'new' ? '' : roleEditor, ...fields }, () => setRoleEditor(undefined))
           }} />}
+        </section>}
+        {current === 'settings' && user.role === 'owner' && !user.demo && <section className="panel operator-form"><h2>{t('Accounting integration')}</h2>
+          <p>{t('Use a bearer key to export financial records by month from /api/integrations/v1/accounting.')}</p>
+          <div className="heading-actions">
+            <button className="button secondary" disabled={busy} onClick={() => {
+              if (snapshot.accountingIntegration && !window.confirm('Rotate the key and revoke the current accounting connection?')) return
+              void run({ action: 'rotate-accounting-key' }, result => setAccountingKey({ account: user.id, key: String(result.key) }))
+            }}>{t(snapshot.accountingIntegration ? 'Rotate key' : 'Create key')}</button>
+            {snapshot.accountingIntegration && <button className="button secondary" disabled={busy} onClick={() => {
+              if (window.confirm('Revoke this accounting connection?')) void run({ action: 'revoke-accounting-key' }, () => setAccountingKey(undefined))
+            }}>{t('Revoke key')}</button>}
+          </div>
+          {accountingKey?.account === user.id && <label>{t('Copy this key now. It is shown once.')}<input readOnly value={accountingKey.key} /></label>}
         </section>}
         {current === 'settings' && billing && billing.invoices.length > 0 && <section className="panel table-panel">
           <div className="panel-heading"><div><h2>Invoices</h2><p>Payments are confirmed after the payment provider reports settlement.</p></div></div>
@@ -792,6 +835,16 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         <button className="button primary" disabled={busy}>Save notification settings</button>
       </form>}
       {dialog === 'invitation' && <div className="form"><p>Share this one-time link with the intended recipient. It expires in 24 hours.</p><label>Invitation link<input readOnly value={invitation} onFocus={event => event.currentTarget.select()} /></label></div>}
+      {dialog === 'profile' && snapshot.googleLinked !== undefined && <section className="action-form"><h3>{t('Google sign-in')}</h3>
+        {snapshot.googleLinked ? <button className="button secondary" disabled={busy} onClick={() => {
+          if (window.confirm(t('Unlink this Google account?'))) void run({ action: 'unlink-google' })
+        }}>{t('Unlink Google')}</button> : <form className="form" onSubmit={event => {
+          event.preventDefault()
+          void run({ action: 'link-google', ...formValues(event.currentTarget) }, result => { window.location.assign(String(result.url)) }, '')
+        }}><label>{t('Current password')}<input type="password" name="password" required autoComplete="current-password" maxLength={128} /></label>
+          <button className="button secondary" disabled={busy}>{t('Link Google account')}</button>
+        </form>}
+      </section>}
       {dialog === 'profile' && <div className="form">{snapshot.notificationSettings?.enabled && <button className="button secondary" onClick={() => open('notification-settings')}>Notification settings</button>}{user.role === 'employee' && <a href="/field" className="button secondary">Offline assignments</a>}<p>{user.demo ? 'Synthetic demo workspace' : user.email} · {user.role}</p>{!user.demo && <form className="form" onSubmit={event => {
         event.preventDefault()
         const action = user.mfa ? 'mfa-disable' : totpSecret ? 'mfa-confirm' : 'mfa-start'

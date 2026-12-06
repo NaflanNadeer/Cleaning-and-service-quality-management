@@ -70,7 +70,15 @@ npm run platform-operator -- grant operator@example.com
 
 The operator account must have an authenticator enabled. Open `/platform` after signing into that account. The console supports plan changes, monthly invoice records, and manual reconciliation of payments received elsewhere.
 
-The Arabic toggle covers sign-in, workspace navigation, dashboards, and selected report screens. Checklist templates support checkbox, text, numeric, choice and required photo fields. Weighted inspection templates can require a different manager to reinspect failed work before a correction is verified.
+### Google sign-in and accounting integration
+
+Set `SITEOPS_GOOGLE_CLIENT_ID`, `SITEOPS_GOOGLE_CLIENT_SECRET`, and `SITEOPS_PUBLIC_URL`. Register the exact Google OAuth redirect URI `<SITEOPS_PUBLIC_URL>/api/siteops?google-callback=1`. Existing users can link a Google account with the same verified email from their profile. Users with a SiteOps authenticator still enter its code when signing in through Google.
+
+Workspace owners can create, rotate, and revoke a read-only accounting bearer key from **Settings**. Send the key in the `Authorization: Bearer …` header to `GET /api/integrations/v1/accounting?month=YYYY-MM`. The response uses QAR minor units and stable record IDs for deduplication. Contract cash receipts, costs, supplier invoices, credits, and refunds are returned for that workspace. Rotate the key if it is disclosed.
+
+Platform operators can enable recurring billing for a workspace. The worker or cron issues one invoice per Qatar calendar month after the trial ends. Existing monthly invoices remain authoritative. Collection uses the existing checkout or manual reconciliation workflow.
+
+The Arabic toggle covers sign-in, workspace navigation, dashboards, selected report screens, the offline field workspace, and the platform billing console. Checklist templates support checkbox, text, numeric, choice and required photo fields. Weighted inspection templates can require a different manager to reinspect failed work before a correction is verified.
 
 ### Field work offline
 

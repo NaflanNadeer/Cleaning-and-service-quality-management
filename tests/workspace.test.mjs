@@ -48,7 +48,7 @@ before(async () => {
   }
   const { DATABASE_URL, POSTGRES_URL, STORAGE_DATABASE_URL, SITEOPS_BACKEND_URL, VERCEL, ...testEnvironment } = process.env
   server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(port)], {
-    env: { ...testEnvironment, ...(pgUrl ? { DATABASE_URL: pgUrl.href, VERCEL: '1', CRON_SECRET: 'test-cron-secret' } : {}), SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, STRIPE_SECRET_KEY: 'synthetic-provider-key', STRIPE_WEBHOOK_SECRET: 'synthetic-webhook-secret' },
+    env: { ...testEnvironment, ...(pgUrl ? { DATABASE_URL: pgUrl.href, VERCEL: '1', CRON_SECRET: 'test-cron-secret' } : {}), SITEOPS_GOOGLE_CLIENT_ID: 'synthetic-google-client', SITEOPS_GOOGLE_CLIENT_SECRET: 'synthetic-google-secret', SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, STRIPE_SECRET_KEY: 'synthetic-provider-key', STRIPE_WEBHOOK_SECRET: 'synthetic-webhook-secret' },
     stdio: 'inherit',
   })
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -397,6 +397,11 @@ test('employee can reopen an encrypted field download offline and sync private p
     assert.equal((await context.request.post(base + '/api/siteops', { headers: { origin: base }, data: { action: 'login', email, password } })).status(), 200)
     const page = await context.newPage()
     await page.goto(base + '/field')
+    await page.getByRole('button', { name: 'العربية' }).click()
+    await page.getByRole('heading', { name: 'المهام دون اتصال' }).waitFor()
+    assert.equal(await page.locator('html').getAttribute('dir'), 'rtl')
+    await page.getByRole('button', { name: 'English' }).click()
+
     await page.getByLabel('Offline passphrase').fill(password)
     await page.getByRole('button', { name: 'Download and encrypt' }).click()
     await page.getByText('Offline floor service').waitFor()
@@ -653,6 +658,9 @@ test('Vercel scheduler requires its secret and can run scheduled jobs', { skip: 
   const overdue = new Date(Date.now() - 60000).toISOString()
   await fixture('UPDATE entries SET data=? WHERE id=? RETURNING id', JSON.stringify({ ...scheduled, slaDueAt: overdue, slaSupervisorAt: overdue }), request)
 
+  const billingTenant = await fixture("SELECT id FROM tenants WHERE name='Scheduled renewals'")
+  await fixture("UPDATE subscriptions SET plan='Professional',trial_end=NULL WHERE tenant=? RETURNING tenant", billingTenant.id)
+  await fixture('INSERT INTO recurring_billing VALUES(?,1) RETURNING tenant', billingTenant.id)
   assert.equal((await fetch(base + '/api/cron')).status, 401)
   const response = await fetch(base + '/api/cron', { headers: { Authorization: 'Bearer test-cron-secret' } })
   assert.equal(response.status, 200)
@@ -675,6 +683,9 @@ test('Vercel scheduler requires its secret and can run scheduled jobs', { skip: 
   await owner.send({ action: 'status', id: proposal.id, status: 'Cancelled' })
   await owner.send({ action: 'status', id: proposal.id, status: 'Active' }, 400)
   assert.equal((await fetch(base + '/api/cron', { headers: { Authorization: 'Bearer test-cron-secret' } })).status, 200)
+  const invoice = await fixture('SELECT COUNT(*) AS count, MAX(amount_minor) AS amount FROM invoices WHERE tenant=? AND period=?', billingTenant.id, date.slice(0, 7))
+  assert.equal(Number(invoice.count), 1)
+  assert.equal(Number(invoice.amount), 34900)
   assert.deepEqual((await contracts()).map(row => row.status), ['Cancelled'])
   assert.equal((await allContracts()).find(row => row.id === autoDraft.id).status, 'Active')
   const notices = async account => (await (await account.get()).json()).notifications.filter(item => item.id.startsWith('sla-') && item.id.endsWith(request))
@@ -980,4 +991,60 @@ test('owners can assign and revise tenant-scoped custom permissions', async () =
   const account = (await (await owner.get()).json()).accounts.find(item => item.email === email)
   await owner.send({ action: 'assign-account-role', id: account.id, role: 'manager' })
   assert.equal((await workspace()).user.role, 'manager')
+})
+
+
+test('Google sign-in validates its state before contacting the provider', async () => {
+  const response = await fetch(base + '/api/siteops', {
+    method: 'POST', headers: { origin: base, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'google-login' }),
+  })
+  assert.equal(response.status, 200)
+  const { url } = await response.json()
+  const authorization = new URL(url)
+  assert.equal(authorization.origin, 'https://accounts.google.com')
+  assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256')
+  assert.equal(authorization.searchParams.get('redirect_uri'), base + '/api/siteops?google-callback=1')
+  const state = response.headers.get('set-cookie').split(';')[0]
+  const failed = await fetch(base + '/api/siteops?google-callback=1&code=invalid&state=mismatch', { redirect: 'manual', headers: { cookie: state } })
+  assert.equal(failed.status, 303)
+  assert.equal(failed.headers.get('location'), base + '/?external=failed')
+  assert.equal(failed.headers.get('set-cookie').includes('siteops_session='), false)
+})
+
+test('contract receipts and accounting exports are idempotent and isolated', async () => {
+  const owner = client()
+  const second = client()
+  const password = 'synthetic-accounting-password'
+  await owner.send({ action: 'register', name: 'Accounting workspace', email: 'accounting-owner@example.test', password })
+  await second.send({ action: 'register', name: 'Separate accounting workspace', email: 'accounting-other@example.test', password })
+  const create = async (module, fields) => (await owner.send({ action: 'create', module, ...fields })).id
+  const customer = await create('customers', { title: 'Accounting customer', contact: 'Example', email: 'accounting-contact@example.test' })
+  const site = await create('sites', { title: 'Accounting site', kind: 'Site', customer })
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const month = date.slice(0, 7)
+  const contract = await create('contracts', { title: 'Accounting contract', site, start: date, end: date, target: '90', amount: '1000.00', monthlyBudget: '800.00', scope: 'Cleaning' })
+  await owner.send({ action: 'status', id: contract, status: 'Active' })
+  await create('costs', { title: 'Supplies', contract, date, amount: '13.20', category: 'Materials' })
+  const payment = { action: 'create', module: 'contract-receipts', title: 'PAY-01', contract, date, amount: '100.00' }
+  assert.equal((await owner.send(payment)).id, (await owner.send(payment)).id)
+  await owner.send({ ...payment, amount: '100.01' }, 409)
+  const contribution = await owner.get('?contract-report=contribution&month=' + month)
+  const csv = await contribution.text()
+  const monthEnd = new Date(month + '-01T00:00:00Z')
+  monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1, 0)
+  const scheduled = Math.round(100000 / monthEnd.getUTCDate()) / 100
+  assert.match(csv, /"Cash received \(QAR\)"/)
+  assert.ok(csv.includes('"' + month + '",' + scheduled + ',100,'))
+
+  const { key } = await owner.send({ action: 'rotate-accounting-key' })
+  const { key: other } = await second.send({ action: 'rotate-accounting-key' })
+  const getExport = token => fetch(base + '/api/integrations/v1/accounting?month=' + month, { headers: { Authorization: 'Bearer ' + token } })
+  const records = await (await getExport(key)).json()
+  assert.equal(records.contractReceipts[0].amountMinor, 10000)
+  assert.equal(records.contractCosts[0].category, 'Materials')
+  assert.equal((await (await getExport(other)).json()).contractCosts.length, 0)
+  assert.equal((await getExport(key.slice(0, -1) + (key.endsWith('a') ? 'b' : 'a'))).status, 401)
+  await owner.send({ action: 'rotate-accounting-key' })
+  assert.equal((await getExport(key)).status, 401)
+  assert.ok(!(await (await owner.get()).json()).entries.some(item => item.kind === 'accounting-key'))
 })

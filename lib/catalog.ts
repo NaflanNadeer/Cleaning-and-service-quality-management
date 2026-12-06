@@ -20,7 +20,7 @@ export const modules: Record<string, Module> = {
     text('slaWeekdays', 'SLA working days (ISO, e.g. 1,2,3,4,7)', true),
     { ...number('slaSupervisorMinutes', 'Notify site supervisors after breach (minutes)'), optional: true },
     { ...number('slaManagementMinutes', 'Notify management after breach (minutes)'), optional: true },
-    { ...number('slaEscalationMinutes', 'Escalate to owners after breach (minutes)'), optional: true }, { key: 'amount', label: 'Monthly value (QAR)', type: 'money' }, text('scope', 'Service scope'), { ...number('renewalDays', 'Automatic renewal term (days)'), optional: true },
+    { ...number('slaEscalationMinutes', 'Escalate to owners after breach (minutes)'), optional: true }, { key: 'amount', label: 'Monthly value (QAR)', type: 'money' }, text('scope', 'Service scope'), { key: 'monthlyBudget', label: 'Monthly cost budget (QAR)', type: 'money', optional: true }, { ...number('renewalDays', 'Automatic renewal term (days)'), optional: true },
     { ...number('renewalNoticeDays', 'Renewal notice period (days)'), optional: true },
     { ...choice('renewalActivation', 'Automatic renewal approval', ['Management review', 'Activate on effective date']), optional: true }], states: ['Draft', 'Active', 'Expired', 'Cancelled'] },
   services: { label: 'Service catalogue', singular: 'service', description: 'Define repeatable cleaning services and standard durations.', fields: [name('Service name'), number('minutes', 'Standard duration (minutes)'), text('scope', 'Service description')], states: ['Active', 'Archived'] },
@@ -47,13 +47,14 @@ export const modules: Record<string, Module> = {
   'safety-documents': { label: 'Safety documents', singular: 'safety document', description: 'Maintain site safety procedures and review dates.', fields: [name('Document name'), ref('site', 'Location', 'sites'), date('date', 'Review date'), { key: 'details', label: 'Procedure', type: 'textarea' }], states: ['Draft', 'In review', 'Active', 'Archived'] },
   safety: { label: 'Safety incidents', singular: 'incident', description: 'Record incidents, hazards and follow-up.', fields: [name('Incident title'), ref('site', 'Location', 'sites'), date('date', 'Incident date'), choice('severity', 'Severity', ['Low', 'Medium', 'High']), { key: 'details', label: 'Incident description', type: 'textarea' }], states: ['Open', 'Under review', 'Closed'] },
   training: { label: 'Training', singular: 'training assignment', description: 'Assign training and record completion.', fields: [name('Course name'), ref('employee', 'Employee', 'workforce'), date('date', 'Expiry date'), { ...number('passingScore', 'Required assessment score (%)'), optional: true }, { ...number('renewAfterDays', 'Certification renewal interval (days)'), optional: true }], states: ['Assigned', 'Completed'] },
-  costs: { label: 'Contract costs', singular: 'cost', description: 'Record actual contract costs in QAR.', fields: [name('Cost description'), ref('contract', 'Contract', 'contracts'), date('date', 'Incurred date'), { key: 'amount', label: 'Cost (QAR)', type: 'money' }], states: ['Recorded'] },
+  costs: { label: 'Contract costs', singular: 'cost', description: 'Record actual contract costs in QAR.', fields: [name('Cost description'), ref('contract', 'Contract', 'contracts'), date('date', 'Incurred date'), { ...choice('category', 'Cost category', ['Labour', 'Materials', 'Equipment', 'Transport', 'Overhead', 'Other']), optional: true }, { key: 'amount', label: 'Cost (QAR)', type: 'money' }], states: ['Recorded'] },
+  'contract-receipts': { label: 'Contract cash receipts', singular: 'contract cash receipt', description: 'Reconcile external customer payments against service contracts.', fields: [name('Payment reference'), ref('contract', 'Contract', 'contracts'), date('date', 'Received date'), { key: 'amount', label: 'Received (QAR)', type: 'money' }], states: ['Recorded'] },
 }
 
 export const sections = [
   { title: 'Workspace', keys: ['overview', 'work', 'sites', 'customers', 'workforce', 'shifts', 'contracts', 'services'] },
   { title: 'Service quality', keys: ['checklists', 'schedules', 'closures', 'seasonal-hours', 'field-reviews', 'inspection-templates', 'inspections', 'corrections', 'requests'] },
-  { title: 'Resources', keys: ['inventory', 'stock-movement', 'suppliers', 'purchase-orders', 'purchase-receipts', 'purchase-returns', 'supplier-invoices', 'assets', 'maintenance', 'safety', 'safety-documents', 'training', 'costs'] },
+  { title: 'Resources', keys: ['inventory', 'stock-movement', 'suppliers', 'purchase-orders', 'purchase-receipts', 'purchase-returns', 'supplier-invoices', 'assets', 'maintenance', 'safety', 'safety-documents', 'training', 'costs', 'contract-receipts'] },
   { title: 'Management', keys: ['reports', 'operational-reports', 'service-reports', 'intelligence', 'settings'] },
 ]
 export type Entry = { id: string; kind: string; title: string; status: string; data: Record<string, string>; created: string }

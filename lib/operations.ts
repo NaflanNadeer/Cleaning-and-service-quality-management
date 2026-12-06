@@ -94,6 +94,7 @@ function withinSite(user: Actor, siteId: string | undefined) {
   return false
 }
 export function visible(user: Actor, row: Entry, permission = accountPermissions(user)) {
+  if (row.kind === 'accounting-key') return false
   if (row.kind === 'custom-roles') return user.role === 'owner'
   if (isManager(user)) return true
   const role = workspaceRole(user)
@@ -254,6 +255,14 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
   delete data.title
   let status = module.states[0]
   if (kind === 'sites' && data.parent) requireThat(entry(user.tenant, data.parent)?.data.customer === data.customer, 'Parent must belong to the same customer.')
+  if (kind === 'contract-receipts') {
+    requireThat(minorUnits(data.amount) > 0 && data.date <= qatarDate(), 'Enter a positive payment received on or before today.')
+    const duplicate = entries(user.tenant).find(row => row.kind === kind && row.data.contract === data.contract && row.title.toLowerCase() === title.toLowerCase())
+    if (duplicate) {
+      requireThat(duplicate.data.date === data.date && minorUnits(duplicate.data.amount) === minorUnits(data.amount), 'This payment reference is already used.', 409)
+      return duplicate.id
+    }
+  }
   if (kind === 'closures') requireThat(data.end >= data.start, 'The last day cannot precede the first day.')
   if (kind === 'seasonal-hours') {
     const weekdays = data.weekdays.split(',').map(day => day.trim())
@@ -997,7 +1006,7 @@ export function amendContract(user: Actor, id: string, input: Record<string, unk
   const { start, reason } = input
   requireThat(typeof start === 'string' && start >= qatarDate() && start > prior.data.start && start <= prior.data.end &&
     typeof reason === 'string' && reason.trim() && reason.length <= 1000, 'Choose an effective date within the current contract term and enter a reason.')
-  const changed = ['end','amount','target','scope','qualityTarget','responseMinutes','correctionMinutes','urgentCorrectionMinutes','slaOpens','slaCloses','slaWeekdays','slaSupervisorMinutes','slaManagementMinutes','slaEscalationMinutes','renewalDays','renewalNoticeDays','renewalActivation']
+  const changed = ['end','amount','monthlyBudget','target','scope','qualityTarget','responseMinutes','correctionMinutes','urgentCorrectionMinutes','slaOpens','slaCloses','slaWeekdays','slaSupervisorMinutes','slaManagementMinutes','slaEscalationMinutes','renewalDays','renewalNoticeDays','renewalActivation']
   const changes = Object.fromEntries(changed.filter(key => Object.hasOwn(input, key)).map(key => [key, input[key]]))
   const nextId = create(user, 'contracts', { ...prior.data, ...changes, start, title: prior.title })
   const next = accessible(user, nextId)

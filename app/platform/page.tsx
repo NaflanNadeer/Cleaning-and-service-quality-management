@@ -1,13 +1,21 @@
 'use client'
 
+import { translate, type Locale } from '../../lib/locale'
 import { useEffect, useState, type FormEvent } from 'react'
 
 type PlatformData = {
-  tenants: { id: string; name: string; plan: string; trialEnd: number | null }[]
+  tenants: { id: string; name: string; plan: string; trialEnd: number | null; recurringBilling: number }[]
   invoices: { id: string; name: string; plan: string; amount: number; period: string; paid: string | null; reference: string | null }[]
 }
 
 export default function Platform() {
+  const [locale, setLocale] = useState<Locale>('en')
+  const t = (value: string) => translate(locale, value)
+  useEffect(() => { if (localStorage.getItem('siteops-locale') === 'ar') setLocale('ar') }, [])
+  useEffect(() => {
+    document.documentElement.lang = locale
+    document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr'
+  }, [locale])
   const [data, setData] = useState<PlatformData>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -34,13 +42,13 @@ export default function Platform() {
     } catch (error) { setError((error as Error).message) }
     finally { setBusy(false) }
   }
-  const code = <label>Authenticator code<input name="code" inputMode="numeric" pattern="[0-9]{6}" required autoComplete="one-time-code" /></label>
-  const workspace = <label>Workspace<select name="tenant" required defaultValue=""><option value="">Choose workspace</option>{data?.tenants.map(tenant => <option key={tenant.id} value={tenant.id}>{tenant.name} · {tenant.plan}</option>)}</select></label>
-  return <main className="main"><div className="page-heading"><div><h1>Platform administration</h1><p>Manage subscriptions and reconcile externally received payments.</p></div><a href="/" className="button secondary">Return to workspace</a></div>
-    {error && <div className="alert" role="alert">{error}</div>}
-    {data && <><div className="dashboard-grid"><section className="panel operator-form"><h2>Change a plan</h2><form className="form" onSubmit={event => void submit(event, 'set-plan')}>{workspace}<label>Plan<select name="plan"><option>Starter</option><option>Professional</option><option>Business</option></select></label>{code}<button className="button primary" disabled={busy}>Save plan</button></form></section>
-    <section className="panel operator-form"><h2>Issue an invoice</h2><form className="form" onSubmit={event => void submit(event, 'invoice')}>{workspace}<label>Billing month<input type="month" name="period" required /></label>{code}<button className="button primary" disabled={busy}>Issue invoice</button></form></section></div>
-    <section className="panel"><div className="panel-heading"><h2>Invoice ledger</h2></div><div className="table-scroll"><table><thead><tr><th>Workspace</th><th>Billing month</th><th>Plan</th><th>QAR</th><th>Payment</th></tr></thead><tbody>{data.invoices.map(invoice => <tr key={invoice.id}><td>{invoice.name}</td><td>{invoice.period}</td><td>{invoice.plan}</td><td>{(invoice.amount / 100).toFixed(2)}</td><td>{invoice.paid ? 'Paid · ' + invoice.reference : 'Unpaid'}</td></tr>)}</tbody></table></div></section>
-    {data.invoices.some(invoice => !invoice.paid) && <section className="panel operator-form"><h2>Record a payment</h2><form className="form" onSubmit={event => void submit(event, 'mark-paid')}><label>Invoice<select name="id" required defaultValue=""><option value="">Choose an unpaid invoice</option>{data.invoices.filter(invoice => !invoice.paid).map(invoice => <option key={invoice.id} value={invoice.id}>{invoice.name} · {invoice.period}</option>)}</select></label><label>External payment reference<input name="reference" required maxLength={120} /></label>{code}<button className="button primary" disabled={busy}>Record payment</button></form></section>}</>}
+  const code = <label>{t('Authenticator code')}<input name="code" inputMode="numeric" pattern="[0-9]{6}" required autoComplete="one-time-code" /></label>
+  const workspace = <label>{t('Workspace')}<select name="tenant" required defaultValue=""><option value="">{t('Choose workspace')}</option>{data?.tenants.map(tenant => <option key={tenant.id} value={tenant.id}>{tenant.name} · {t(tenant.plan)}</option>)}</select></label>
+  return <main className="main"><div className="page-heading"><div><h1>{t('Platform administration')}</h1><p>{t('Manage subscriptions and reconcile externally received payments.')}</p></div><a href="/" className="button secondary">{t('Return to workspace')}</a></div>
+    {error && <div className="alert" role="alert">{t(error)}</div>}
+    {data && <><div className="dashboard-grid"><section className="panel operator-form"><h2>{t('Change a plan')}</h2><form className="form" onSubmit={event => void submit(event, 'set-plan')}>{workspace}<label>{t('Plan')}<select name="plan"><option value="Starter">{t('Starter')}</option><option value="Professional">{t('Professional')}</option><option value="Business">{t('Business')}</option></select></label>{code}<button className="button primary" disabled={busy}>{t('Save plan')}</button></form></section><section className="panel operator-form"><h2>{t('Recurring billing')}</h2><form className="form" onSubmit={event => void submit(event, 'recurring-billing')}>{workspace}<label>{t('Monthly invoice generation')}<select name="enabled" required defaultValue=""><option value="" disabled>{t('Choose a setting')}</option><option value="yes">{t('Enabled')}</option><option value="no">{t('Disabled')}</option></select></label>{code}<button className="button primary" disabled={busy}>{t('Save billing setting')}</button></form><p>{t('Workspaces enabled')} · {data.tenants.filter(tenant => tenant.recurringBilling).length}</p></section>
+    <section className="panel operator-form"><h2>{t('Issue an invoice')}</h2><form className="form" onSubmit={event => void submit(event, 'invoice')}>{workspace}<label>{t('Billing month')}<input type="month" name="period" required /></label>{code}<button className="button primary" disabled={busy}>{t('Issue invoice')}</button></form></section></div>
+    <section className="panel"><div className="panel-heading"><h2>{t('Invoice ledger')}</h2></div><div className="table-scroll"><table><thead><tr><th>{t('Workspace')}</th><th>{t('Billing month')}</th><th>{t('Plan')}</th><th>{t('QAR')}</th><th>{t('Payment')}</th></tr></thead><tbody>{data.invoices.map(invoice => <tr key={invoice.id}><td>{invoice.name}</td><td>{invoice.period}</td><td>{t(invoice.plan)}</td><td>{(invoice.amount / 100).toFixed(2)}</td><td>{invoice.paid ? t('Paid') + ' · ' + invoice.reference : t('Unpaid')}</td></tr>)}</tbody></table></div></section>
+    {data.invoices.some(invoice => !invoice.paid) && <section className="panel operator-form"><h2>{t('Record a payment')}</h2><form className="form" onSubmit={event => void submit(event, 'mark-paid')}><label>{t('Invoice')}<select name="id" required defaultValue=""><option value="">{t('Choose an unpaid invoice')}</option>{data.invoices.filter(invoice => !invoice.paid).map(invoice => <option key={invoice.id} value={invoice.id}>{invoice.name} · {invoice.period}</option>)}</select></label><label>{t('External payment reference')}<input name="reference" required maxLength={120} /></label>{code}<button className="button primary" disabled={busy}>{t('Record payment')}</button></form></section>}</>}
   </main>
 }

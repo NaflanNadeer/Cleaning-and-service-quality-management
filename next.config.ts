@@ -21,7 +21,7 @@ const config: NextConfig = {
   },
   async rewrites() {
     return {
-      beforeFiles: backendOrigin && !process.env.DATABASE_URL && !process.env.POSTGRES_URL && !process.env.STORAGE_DATABASE_URL ? ['/api/siteops', '/api/platform', '/api/payment-webhook'].map(source => ({
+      beforeFiles: backendOrigin && !process.env.DATABASE_URL && !process.env.POSTGRES_URL && !process.env.STORAGE_DATABASE_URL ? ['/api/siteops', '/api/platform', '/api/payment-webhook', '/api/integrations/v1/accounting'].map(source => ({
         source,
         destination: backendOrigin + source,
       })) : [],

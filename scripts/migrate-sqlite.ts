@@ -3,8 +3,8 @@ import { resolve } from 'node:path'
 import { databaseUrl } from '../lib/hosting'
 
 const tables = [
-  'tenants', 'accounts', 'subscriptions', 'workspace_links', 'second_factors', 'platform_operators',
-  'invoices', 'checkout_attempts', 'entries', 'audit', 'notification_settings', 'notifications',
+  'tenants', 'accounts', 'subscriptions', 'workspace_links', 'second_factors', 'google_identities', 'platform_operators',
+  'invoices', 'recurring_billing', 'checkout_attempts', 'entries', 'audit', 'notification_settings', 'notifications',
   'notification_delivery', 'field_submissions', 'occurrences', 'ai_usage', 'files',
 ]
 

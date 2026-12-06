@@ -33,6 +33,9 @@ const schema = `
   CREATE TABLE IF NOT EXISTS second_factors(
     account TEXT PRIMARY KEY REFERENCES accounts(id), secret TEXT NOT NULL, enabled INTEGER NOT NULL, last_step INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS google_identities(
+    subject TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE REFERENCES accounts(id)
+  );
   CREATE TABLE IF NOT EXISTS platform_operators(
     account TEXT PRIMARY KEY REFERENCES accounts(id), granted TEXT NOT NULL
   );
@@ -40,6 +43,9 @@ const schema = `
     id TEXT PRIMARY KEY, tenant TEXT NOT NULL REFERENCES tenants(id), plan TEXT NOT NULL,
     amount_minor INTEGER NOT NULL CHECK(amount_minor>0), period TEXT NOT NULL, issued TEXT NOT NULL,
     paid TEXT, reference TEXT, UNIQUE(tenant,period)
+  );
+  CREATE TABLE IF NOT EXISTS recurring_billing(
+    tenant TEXT PRIMARY KEY REFERENCES tenants(id), enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
   );
   CREATE TABLE IF NOT EXISTS checkout_attempts(
     id TEXT PRIMARY KEY, invoice TEXT NOT NULL REFERENCES invoices(id), expires INTEGER NOT NULL,

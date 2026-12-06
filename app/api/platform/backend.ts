@@ -1,8 +1,7 @@
-import { randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { actor } from '../../../lib/auth'
 import { audit, db, transaction } from '../../../lib/db'
-import { plans, type Plan } from '../../../lib/subscriptions'
+import { issueMonthlyInvoice, plans, type Plan } from '../../../lib/subscriptions'
 import { Rejected, requireThat } from '../../../lib/operations'
 import { useSecondFactor } from '../../../lib/totp'
 
@@ -25,8 +24,8 @@ export function GET(request: NextRequest) {
   try {
     operator(request)
     return json({
-      tenants: db.prepare(`SELECT t.id,t.name,COALESCE(s.plan,'Starter') AS plan,s.trial_end AS "trialEnd"
-        FROM tenants t LEFT JOIN subscriptions s ON s.tenant=t.id WHERE t.demo=0 ORDER BY t.name LIMIT 500`).all(),
+      tenants: db.prepare(`SELECT t.id,t.name,COALESCE(s.plan,'Starter') AS plan,s.trial_end AS "trialEnd",COALESCE(b.enabled,0) AS "recurringBilling"
+        FROM tenants t LEFT JOIN subscriptions s ON s.tenant=t.id LEFT JOIN recurring_billing b ON b.tenant=t.id WHERE t.demo=0 ORDER BY t.name LIMIT 500`).all(),
       invoices: db.prepare(`SELECT i.id,t.name,i.plan,i.amount_minor AS amount,i.period,i.paid,i.reference
         FROM invoices i JOIN tenants t ON t.id=i.tenant ORDER BY i.issued DESC LIMIT 500`).all(),
     })
@@ -68,6 +67,13 @@ export async function POST(request: NextRequest) {
         return
       }
       requireThat(typeof body.tenant === 'string' && db.prepare('SELECT 1 FROM tenants WHERE id=? AND demo=0').get(body.tenant), 'Workspace unavailable.', 404)
+      if (body.action === 'recurring-billing') {
+        requireThat(body.enabled === 'yes' || body.enabled === 'no', 'Choose a billing setting.')
+        db.prepare('INSERT INTO recurring_billing VALUES(?,?) ON CONFLICT(tenant) DO UPDATE SET enabled=excluded.enabled')
+          .run(body.tenant, Number(body.enabled === 'yes'))
+        audit(body.tenant, user.id, 'invoice:recurring-billing-updated', body.tenant)
+        return
+      }
       if (body.action === 'set-plan') {
         requireThat(typeof body.plan === 'string' && Object.hasOwn(plans, body.plan), 'Invalid plan.')
         db.prepare('INSERT INTO subscriptions VALUES(?,?,NULL) ON CONFLICT(tenant) DO UPDATE SET plan=excluded.plan,trial_end=NULL').run(body.tenant, body.plan)
@@ -77,11 +83,7 @@ export async function POST(request: NextRequest) {
       requireThat(body.action === 'invoice' && typeof body.period === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(body.period), 'Choose a valid billing month.')
       const subscription = db.prepare('SELECT plan,trial_end FROM subscriptions WHERE tenant=?').get(body.tenant) as { plan: Plan; trial_end: number | null } | undefined
       requireThat(!subscription?.trial_end || subscription.trial_end <= Date.now(), 'This workspace is currently on a trial.')
-      requireThat(!db.prepare('SELECT 1 FROM invoices WHERE tenant=? AND period=?').get(body.tenant, body.period), 'An invoice already exists for this period.', 409)
-      const id = randomUUID()
-      const plan = subscription?.plan ?? 'Starter'
-      db.prepare('INSERT INTO invoices(id,tenant,plan,amount_minor,period,issued) VALUES(?,?,?,?,?,?)').run(id, body.tenant, plan, plans[plan].monthlyQar * 100, body.period, new Date().toISOString())
-      audit(body.tenant, user.id, 'invoice:issue', id)
+      requireThat(issueMonthlyInvoice(body.tenant, body.period, subscription?.plan ?? 'Starter', user.id), 'An invoice already exists for this period.', 409)
     })
     return json({ ok: true })
   } catch (error) { return failed(error) }

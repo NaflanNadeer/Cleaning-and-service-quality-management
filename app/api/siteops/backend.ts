@@ -1,3 +1,4 @@
+import { googleConfig, googleIdentity, googleStart, googleState, validateGoogleState } from '../../../lib/google-signin'
 import { availableOperationalReports, isOperationalReport, operationalReportRows } from '../../../lib/operational-reports'
 import { notify } from '../../../lib/notifications'
 import { clearIdentitySessions, createWorkspace, identities, identityFor, memberships } from '../../../lib/workspaces'
@@ -9,7 +10,7 @@ import { checkoutEnabled, startCheckout } from '../../../lib/checkout'
 import { newTotpSecret, useSecondFactor, verifyTotp } from '../../../lib/totp'
 import type { FieldDownload } from '../../../lib/field-work'
 import { isCustomRole, workspaceRole } from '../../../lib/roles'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { after, NextRequest, NextResponse } from 'next/server'
 import QRCode from 'qrcode'
 import sharp from 'sharp'
@@ -37,6 +38,57 @@ function session(req: NextRequest, id: string, retainExpiry = false) {
   response.cookies.set(cookie, startSession(id, priorSession?.expires), { httpOnly: true, sameSite: 'lax', secure: req.headers.get('origin')?.startsWith('https:') ?? (req.nextUrl.protocol === 'https:'), path: '/', maxAge: priorSession ? Math.max(1, Math.ceil((priorSession.expires - Date.now()) / 1000)) : 43200 })
   return response
 }
+const googleStateCookie = 'siteops_google_state'
+const googleLoginCookie = 'siteops_google_login'
+const oauthCookie = (origin: string) => ({ httpOnly: true, sameSite: 'lax' as const, secure: origin.startsWith('https:'), path: '/api/siteops', maxAge: 300 })
+async function googleCallback(req: NextRequest) {
+  const config = googleConfig()
+  if (!config) return json({ error: 'Google sign-in is unavailable.' }, 404)
+  const redirect = (state: string) => {
+    const response = NextResponse.redirect(config.origin + '/?external=' + state, 303)
+    response.headers.set('Cache-Control', 'private, no-store')
+    response.cookies.set(googleStateCookie, '', { ...oauthCookie(config.origin), maxAge: 0 })
+    return response
+  }
+  const flow = validateGoogleState(config.secret, req.cookies.get(googleStateCookie)?.value ?? '')
+  const code = req.nextUrl.searchParams.get('code')
+  if (!flow || !code || code.length > 2048 || flow.state !== req.nextUrl.searchParams.get('state')) return redirect('failed')
+  try {
+    const verified = await googleIdentity(config, code, flow.verifier)
+    if (!verified) return redirect('failed')
+    return transaction(() => {
+      if (flow.link) {
+        const current = getActor(req)
+        const identity = identityFor(current.id)
+        requireThat(!current.demo && hash(req.cookies.get(cookie)?.value ?? '') === flow.link && current.email.toLowerCase() === verified.email,
+          'Google account could not be linked.', 403)
+        const connected = db.prepare('SELECT account,subject FROM google_identities WHERE subject=? OR account=?').all(verified.sub, identity)
+        requireThat(connected.every(item => item.account === identity && item.subject === verified.sub), 'Google account already linked.', 409)
+        db.prepare('INSERT INTO google_identities VALUES(?,?) ON CONFLICT DO NOTHING').run(verified.sub, identity)
+        audit(current.tenant, current.id, 'account:google-linked', current.id)
+        return redirect('linked')
+      }
+      const linked = db.prepare('SELECT account FROM google_identities WHERE subject=?').get(verified.sub) as { account: string } | undefined
+      const available = linked && memberships(linked.account)
+      if (!linked || !available?.[0]) return redirect('failed')
+      if (db.prepare('SELECT 1 FROM second_factors WHERE account=? AND enabled=1').get(linked.account)) {
+        const token = randomBytes(32).toString('base64url')
+        const now = Date.now()
+        db.prepare("DELETE FROM account_links WHERE purpose='google-login' AND (account=? OR expires<=?)").run(linked.account, now)
+        db.prepare("INSERT INTO account_links VALUES(?,?,'google-login',?)").run(hash(token), linked.account, now + 300_000)
+        const response = redirect('verify')
+        response.cookies.set(googleLoginCookie, token, oauthCookie(config.origin))
+        return response
+      }
+      const response = redirect('signed-in')
+      const previous = req.cookies.get(cookie)?.value
+      if (previous) db.prepare('DELETE FROM sessions WHERE token=?').run(hash(previous))
+      response.cookies.set(cookie, startSession(available[0].id), { ...oauthCookie(config.origin), path: '/', maxAge: 43200 })
+      return response
+    })
+  } catch { return redirect('failed') }
+}
+
 function errorResponse(error: unknown) {
   if (error instanceof Rejected) return json({ error: error.message }, error.status)
   console.error(error)
@@ -57,7 +109,8 @@ function reportDate(value: string | null): value is string {
 export async function GET(req: NextRequest) {
   try {
     const query = req.nextUrl.searchParams
-    if (query.has('capabilities')) return json({ recoveryEmail: recoveryEmailEnabled() })
+    if (query.has('google-callback')) return await googleCallback(req)
+    if (query.has('capabilities')) return json({ recoveryEmail: recoveryEmailEnabled(), googleSignIn: !!googleConfig() })
     const user = getActor(req)
     const reportId = query.get('report-pdf')
     if (reportId) {
@@ -141,11 +194,11 @@ export async function GET(req: NextRequest) {
           .map(row => [row.title, records.get(row.data.site)?.title ?? '', row.status, row.data.start, row.data.end,
             row.data.renewalNoticeDays ?? '30', records.get(row.data.successor)?.status ?? '']),
       ] : [
-        ['Contract', 'Location', 'Month', 'Monthly value (QAR)', 'Recorded costs (QAR)', 'Estimated contribution (QAR)', 'Scheduled', 'On time'],
+        ['Contract', 'Location', 'Month', 'Scheduled revenue (QAR)', 'Cash received (QAR)', 'Cost budget (QAR)', 'Recorded costs (QAR)', 'Estimated contribution (QAR)', 'Margin (%)', 'Scheduled', 'On time', 'Labour (QAR)', 'Materials (QAR)', 'Equipment (QAR)', 'Transport (QAR)', 'Overhead (QAR)', 'Other (QAR)', 'Uncategorized (QAR)'],
         ...contracts.filter(row => ['Active', 'Expired'].includes(row.status)).map(row => {
           const metrics = contractMetrics(row, rows, month, today)
-          return [row.title, records.get(row.data.site)?.title ?? '', month, Number(row.data.amount), metrics.costs / 100,
-            metrics.contribution === null ? '' : metrics.contribution / 100, metrics.scheduled, metrics.onTime]
+          return [row.title, records.get(row.data.site)?.title ?? '', month, metrics.revenue === null ? '' : metrics.revenue / 100, metrics.cash / 100, metrics.budget === null ? '' : metrics.budget / 100, metrics.costs / 100,
+            metrics.contribution === null ? '' : metrics.contribution / 100, metrics.margin === null ? '' : Number(metrics.margin.toFixed(2)), metrics.scheduled, metrics.onTime, ...['Labour', 'Materials', 'Equipment', 'Transport', 'Overhead', 'Other', 'Uncategorized'].map(category => (metrics.costBreakdown.get(category) ?? 0) / 100)]
         }),
       ]
       return new Response(values.map(line => line.map(csv).join(',')).join('\r\n'), { headers: {
@@ -190,6 +243,8 @@ export async function GET(req: NextRequest) {
         }
         return { ...row, data: locationToken && isManager(user) ? { ...data, hasQr: 'true' } : data }
       }),
+      googleLinked: !user.demo && !!googleConfig() ? !!db.prepare('SELECT 1 FROM google_identities WHERE account=?').get(identity) : undefined,
+      accountingIntegration: user.role === 'owner' ? all.some(row => row.kind === 'accounting-key' && row.status === 'Active') : undefined,
       operationalReports, permissions: customRole ? permissions : undefined,
       accounts, events, scopedSite, notificationSettings: user.demo ? undefined : deliverySettings(user.id), aiPolish: isManager(user) && !!process.env.SITEOPS_OPENAI_KEY && !user.demo,
       billing: (user.role === 'owner' || workspaceRole(user) === 'finance-officer') && !user.demo ? { checkout: user.role === 'owner' && checkoutEnabled(), invoices: db.prepare('SELECT id,plan,amount_minor AS amount,period,paid,reference FROM invoices WHERE tenant=? ORDER BY period DESC LIMIT 100').all(user.tenant) } : undefined, notifications: customRole ? [] : db.prepare('SELECT event_key AS id,message,created,read FROM notifications WHERE account=? ORDER BY created DESC LIMIT 40').all(user.id), subscription: isManager(user) ? subscription(user.tenant, user.demo) : undefined,
@@ -361,6 +416,45 @@ export async function POST(req: NextRequest) {
     try { body = JSON.parse(raw) } catch { throw new Rejected('Invalid JSON.') }
     requireThat(body && typeof body === 'object' && !Array.isArray(body), 'Invalid request.')
     const action = body.action
+    if (action === 'google-login' || action === 'link-google' || action === 'finish-google-login') {
+      const config = googleConfig()
+      requireThat(config, 'Google sign-in is unavailable.', 404)
+      if (action === 'finish-google-login') {
+        const token = req.cookies.get(googleLoginCookie)?.value
+        requireThat(token, 'Google sign-in expired.', 401)
+        return transaction(() => {
+          const pending = db.prepare("SELECT account FROM account_links WHERE token=? AND purpose='google-login' AND expires>? AND EXISTS (SELECT 1 FROM google_identities g JOIN second_factors m ON m.account=g.account AND m.enabled=1 WHERE g.account=account_links.account)").get(hash(token), Date.now()) as { account: string } | undefined
+          requireThat(pending, 'Google sign-in expired.', 401)
+          const key = hash('google-mfa:' + pending.account)
+          const now = Date.now()
+          const limit = db.prepare('INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN limits.until<=? THEN 1 ELSE limits.hits+1 END, until=CASE WHEN limits.until<=? THEN excluded.until ELSE limits.until END RETURNING hits').get(key, now + 300_000, now, now) as { hits: number }
+          if (limit.hits > 10 || !useSecondFactor(pending.account, body.code)) return json({ error: 'Enter a valid, unused authenticator code.' }, 401)
+          const available = memberships(pending.account)
+          requireThat(available.length, 'Google sign-in expired.', 401)
+          db.prepare('DELETE FROM account_links WHERE token=?').run(hash(token))
+          const response = session(req, available[0].id)
+          response.cookies.set(googleLoginCookie, '', { ...oauthCookie(config.origin), maxAge: 0 })
+          return response
+        })
+      }
+      let link = ''
+      if (action === 'link-google') {
+        const user = getActor(req)
+        const identity = identityFor(user.id)
+        const key = hash('google-link:' + identity)
+        const now = Date.now()
+        const limit = db.prepare('INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN limits.until<=? THEN 1 ELSE limits.hits+1 END, until=CASE WHEN limits.until<=? THEN excluded.until ELSE limits.until END RETURNING hits').get(key, now + 900_000, now, now) as { hits: number }
+        requireThat(limit.hits <= 15, 'Too many attempts. Try again later.', 429)
+        const account = db.prepare('SELECT password FROM accounts WHERE id=?').get(identity) as { password: string } | undefined
+        requireThat(!user.demo && body.expectedWorkspace === user.id && account?.password &&
+          typeof body.password === 'string' && body.password.length <= 128 && matches(body.password, account.password), 'The current password is incorrect.', 401)
+        link = hash(req.cookies.get(cookie)?.value ?? '')
+      }
+      const { state, verifier, url } = googleStart(config)
+      const response = json({ url })
+      response.cookies.set(googleStateCookie, googleState(config.secret, state, verifier, link), oauthCookie(config.origin))
+      return response
+    }
     if (action === 'login' || action === 'register' || action === 'demo' || (action === 'redeem-link' || action === 'request-reset')) {
       const source = req.headers.get('x-real-ip') || req.headers.get('x-forwarded-for')?.split(',')[0] || 'local'
       const key = hash(String(action) + ':' + source.slice(0, 128))
@@ -460,6 +554,24 @@ export async function POST(req: NextRequest) {
         case 'assess-training': assessTraining(user, id, body); break
         case 'stock': adjustStock(user, id, body.amount, body.reason, body.movement); break
         case 'qr': rotateQr(user, id); break
+        case 'unlink-google':
+          requireThat(!user.demo, 'Permission denied.', 403)
+          db.prepare('DELETE FROM google_identities WHERE account=?').run(identityFor(user.id))
+          audit(user.tenant, user.id, 'account:google-unlinked', user.id)
+          break
+        case 'rotate-accounting-key':
+        case 'revoke-accounting-key': {
+          requireThat(user.role === 'owner' && !user.demo, 'Permission denied.', 403)
+          for (const key of entries(user.tenant).filter(row => row.kind === 'accounting-key' && row.status === 'Active')) {
+            db.prepare("UPDATE entries SET status='Revoked' WHERE tenant=? AND id=?").run(user.tenant, key.id)
+            audit(user.tenant, user.id, 'integration:accounting-key-revoked', key.id)
+          }
+          if (action === 'revoke-accounting-key') break
+          const secret = randomBytes(32).toString('hex')
+          const keyId = add(user.tenant, 'accounting-key', 'Accounting integration', 'Active', { digest: hash(secret) })
+          audit(user.tenant, user.id, 'integration:accounting-key-issued', keyId)
+          return { key: user.tenant + '.' + keyId + '.' + secret }
+        }
         case 'save-custom-role': return { id: saveCustomRole(user, id, body) }
         case 'assign-account-role': assignAccountRole(user, id, body.role); break
         case 'invite': {

@@ -4,13 +4,13 @@
 
 | Area | Implemented |
 | --- | --- |
-| Workspace access | Company registration, password sign-in, optional authenticator MFA, one-time invitation and operator-assisted and optional SMTP self-service recovery links, revocable sessions, one sign-in with per-company membership and workspace switching, owner-provisioned manager, multi-site supervisor, team leader, finance officer, inventory manager, quality assurance officer, auditor, employee and customer access and server-enforced tenant and assignment scopes, and owner-managed custom roles with module view, creation and eligible status permissions |
+| Workspace access | Company registration, password sign-in, optional linked Google sign-in with SiteOps authenticator enforcement, optional authenticator MFA, one-time invitation and operator-assisted and optional SMTP self-service recovery links, revocable sessions, one sign-in with per-company membership and workspace switching, owner-provisioned manager, multi-site supervisor, team leader, finance officer, inventory manager, quality assurance officer, auditor, employee and customer access and server-enforced tenant and assignment scopes, and owner-managed custom roles with module view, creation and eligible status permissions |
 | Company records | Customers, hierarchical locations, workforce, service catalogue, effective-dated contract amendments, signed agreement PDFs, configurable renewal notice and opt-in automatic renewal activation, shifts and attendance |
 | Service operations | Ad hoc work orders, daily and weekly recurrence with closure dates and operating weekdays, deduplication, typed and conditional checklist fields with immutable revisions, authenticated QR links with integrated camera scanning and private before/after photos, and encrypted per-device employee task downloads with overnight offline access and queued submissions with private photo evidence and supervisor reconciliation of cross-device evidence conflicts as supplemental records and on-device compression for large phone photos |
 | Quality and customers | Weighted inspection templates with critical failure override, independent reinspection, corrective actions, customer requests, elapsed or Qatar working-hours response and correction deadlines with seasonal hours and date closures, approved SLA exceptions and configurable site supervisor, management and owner escalation, contract quality targets, published location reports with aggregate SLA results and tenant-branded PDF downloads |
 | Resources | Inventory adjustments, atomic stock transfers, multi-line supplier purchase orders, partial stock receipts, unbilled stock returns, billed returns with supplier credit notes, and receipt-matched supplier invoices with external payment reconciliation, equipment maintenance history, versioned safety documents with independent approval and private PDFs, incident tracking, bulk training assignment, assessments and recurring certification assignments |
-| Reporting | Dashboard, scoped date-range CSV exports for service delivery, attendance, inspection quality, corrective actions, complaint resolution, SLA compliance, maintenance, inventory consumption and safety incidents, browser-printable report, downloadable renewal and monthly contract contribution reports and site-level on-time completion |
-| SaaS operations | Trial and plan quotas, MFA-gated console for plan changes, invoice records, optional Stripe-hosted invoice payments and external-payment reconciliation, scoped in-app notifications and optional opt-in SMTP delivery with quiet hours, audit events, SQLite backup and restore validation, Dockerfile |
+| Reporting | Dashboard, scoped date-range CSV exports for service delivery, attendance, inspection quality, corrective actions, complaint resolution, SLA compliance, maintenance, inventory consumption and safety incidents, browser-printable report, downloadable renewal and monthly contract contribution and margin reports with prorated budgets, cost categories and separately recorded customer cash receipts and site-level on-time completion |
+| SaaS operations | Trial and plan quotas, MFA-gated console for plan changes, operator-enrolled recurring monthly invoice generation, optional Stripe-hosted invoice payments and external-payment reconciliation, scoped in-app notifications and optional opt-in SMTP delivery with quiet hours, audit events, SQLite backup and restore validation, Dockerfile |
 | Intelligence | Tenant-scoped operational analysis using database counts, optional OpenAI draft summaries using aggregate counts only, and per-workspace usage limits |
 | Qatar | Operational dates use Asia/Qatar, money is entered and displayed in QAR, address fields include zone, street and building, and Arabic with RTL is available for the dashboard, navigation, catalogue form labels and selected screens |
 
@@ -26,11 +26,11 @@ The current implementation uses Next.js and TypeScript with SQLite for local or 
 
 ## Remaining full-product scope
 
-- External identity providers.
+- Live Google OAuth consent and callback verification with configured credentials. Additional identity providers.
 - Complete Arabic form and message translations, RTL coverage across all printed views, additional workforce languages.
-- Accounting-system synchronization.
+- Accounting-vendor connectors and live synchronization verification. A tenant-scoped, revocable v1 accounting export is available.
 - Advanced analytics and full profitability accounting, WhatsApp and web-push automation.
-- Live payment onboarding and end-to-end provider verification, automated invoicing and tax rules, richer platform administration and feature entitlements, broader AI assistants and Saqrih integrations.
+- Live payment onboarding and end-to-end provider verification, automatic collection and tax rules, richer platform administration and feature entitlements, broader AI assistants and Saqrih integrations.
 - Production Neon deployment verification and load testing, hosting recovery drill, security review and commercial deployment.
 
 A deployed Neon database can use the SQLite import command when migrating an existing workspace. See [Vercel deployment](VERCEL.md) for connection variables and setup verification.

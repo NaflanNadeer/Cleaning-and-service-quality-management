@@ -1,4 +1,6 @@
-import { db } from './db'
+import { randomUUID } from 'node:crypto'
+import { qatarDay } from './contract-metrics'
+import { audit, db } from './db'
 
 export const plans = {
   Starter: { monthlyQar: 149, sites: 5, employees: 15 },
@@ -12,4 +14,18 @@ export function subscription(tenant: string, demo: number) {
   const trial = !!row?.trialEnd && row.trialEnd > Date.now()
   const plan = demo || trial ? 'Business' : row?.plan ?? 'Starter'
   return { plan, ...plans[plan], trialEnd: row?.trialEnd ?? null, trial }
+}
+
+export function issueMonthlyInvoice(tenant: string, period: string, plan: Plan, actor: string) {
+  const id = randomUUID()
+  const issued = db.prepare('INSERT INTO invoices(id,tenant,plan,amount_minor,period,issued) VALUES(?,?,?,?,?,?) ON CONFLICT(tenant,period) DO NOTHING')
+    .run(id, tenant, plan, plans[plan].monthlyQar * 100, period, new Date().toISOString()).changes
+  if (issued) audit(tenant, actor, 'invoice:issue', id)
+  return !!issued
+}
+
+export function runRecurringBilling(tenant: string) {
+  if (!db.prepare('SELECT 1 FROM recurring_billing WHERE tenant=? AND enabled=1').get(tenant)) return
+  const current = subscription(tenant, 0)
+  if (!current.trial) issueMonthlyInvoice(tenant, qatarDay(new Date().toISOString()).slice(0, 7), current.plan, 'scheduler')
 }

@@ -1,3 +1,4 @@
+import { runRecurringBilling } from './subscriptions'
 import { db, transaction } from './db'
 import type { Actor } from './auth'
 import { generate, notifyUpcomingAndOverdue } from './operations'
@@ -9,6 +10,10 @@ export function runScheduledWork() {
     WHERE a.role='owner' AND a.active=1
   `).all() as Actor[]
   for (const owner of owners) {
+    if (!owner.demo) {
+      try { transaction(() => runRecurringBilling(owner.tenant)) }
+      catch (error) { console.error('Recurring billing failed for a workspace.', error) }
+    }
     try {
       transaction(() => { generate(owner, false); notifyUpcomingAndOverdue(owner) })
     } catch (error) {
