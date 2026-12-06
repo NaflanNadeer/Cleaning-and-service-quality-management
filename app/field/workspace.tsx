@@ -203,7 +203,7 @@ export default function FieldWorkspace() {
       )}</div>
     </section>}
     {task && vault && <section className="panel operator-form"><h2>{task.title}</h2><form key={task.id} className="form" onSubmit={event => saveDraft(event, task, vault)}>
-      <ChecklistInputs fields={checklistFields(task.items)} />
+      <ChecklistInputs fields={checklistFields(task.items)} translate={t} />
       <p>{t('Larger JPEG and PNG photos are resized on this device before syncing.')}</p>
       <label>{t('Before photo')}<input name="before" type="file" accept="image/jpeg,image/png" /></label><label>{t('After photo')}<input name="after" type="file" accept="image/jpeg,image/png" /></label>
       <button className="button primary" disabled={busy}>{t('Save completion')}</button></form></section>}

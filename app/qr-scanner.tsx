@@ -11,7 +11,7 @@ function locationCode(value: string, origin: string) {
   } catch { /* A QR code may contain plain text or another service's URL. */ }
 }
 
-export default function QrScanner() {
+export default function QrScanner({ translate }: { translate: (label: string) => string }) {
   const [started, setStarted] = useState(false)
   const [error, setError] = useState('')
   const video = useRef<HTMLVideoElement>(null)
@@ -74,16 +74,16 @@ export default function QrScanner() {
   }, [started])
 
   return <div className="form">
-    {started ? <><video ref={video} playsInline muted className="qr-camera" aria-label="Camera preview" /><button className="button secondary" onClick={() => setStarted(false)}>Stop camera</button></>
-      : <button className="button primary" onClick={() => { setError(''); setStarted(true) }}><QrCode size={17} /> Start camera</button>}
+    {started ? <><video ref={video} playsInline muted className="qr-camera" aria-label={translate('Camera preview')} /><button className="button secondary" onClick={() => setStarted(false)}>{translate('Stop camera')}</button></>
+      : <button className="button primary" onClick={() => { setError(''); setStarted(true) }}><QrCode size={17} /> {translate('Start camera')}</button>}
     <form className="form" onSubmit={event => {
       event.preventDefault()
       const code = locationCode(String(new FormData(event.currentTarget).get('location')), window.location.origin)
       if (code) window.location.assign('/?location=' + encodeURIComponent(code))
       else setError('Enter a SiteOps location link from this workspace’s web address.')
-    }}><label>Location QR link<input name="location" type="url" placeholder="https://…/?location=…" required /></label>
-      <button className="button secondary">Open location</button>
+    }}><label>{translate('Location QR link')}<input name="location" type="url" placeholder="https://…/?location=…" required /></label>
+      <button className="button secondary">{translate('Open location')}</button>
     </form>
-    {error && <div className="alert" role="alert">{error}</div>}
+    {error && <div className="alert" role="alert">{translate(error)}</div>}
   </div>
 }
