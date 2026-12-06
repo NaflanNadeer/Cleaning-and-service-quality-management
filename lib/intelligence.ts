@@ -28,7 +28,7 @@ function metrics(rows: Entry[], today: string) {
     }
     if (row.kind === 'inspections' && row.status === 'Failed' && row.created.slice(0, 10) >= start) site.failures++
     if (row.kind === 'corrections' && row.status !== 'Verified' && row.data.date < today) site.corrections++
-    if (row.kind === 'requests' && row.status !== 'Resolved' && row.data.priority === 'Urgent') site.urgent++
+    if (row.kind === 'requests' && !['Resolved', 'Closed'].includes(row.status) && row.data.priority === 'Urgent') site.urgent++
     if (row.kind === 'inventory' && row.status === 'Low stock') site.lowStock++
   }
   return [...byId.values()]

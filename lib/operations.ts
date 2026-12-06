@@ -125,11 +125,12 @@ export function visible(user: Actor, row: Entry, permission = accountPermissions
     if (row.kind === 'requests') return entry(user.tenant, row.data.site)?.data.customer === user.scope
     return false
   }
+  if (user.role === 'employee' && row.kind === 'requests') return row.data.employee === user.scope
   if (row.kind === 'safety-documents' && row.status === 'Active') {
     const staff = entry(user.tenant, user.scope)
     return staff?.data.site === row.data.site || entries(user.tenant).some(task => task.kind === 'work' && task.data.employee === user.scope && task.data.site === row.data.site)
   }
-  if (row.kind === 'sites') return entries(user.tenant).some(task => task.data.employee === user.scope && task.data.site === row.id && ['work', 'shifts', 'corrections'].includes(task.kind))
+  if (row.kind === 'sites') return entries(user.tenant).some(task => task.data.employee === user.scope && task.data.site === row.id && ['work', 'shifts', 'corrections', 'requests'].includes(task.kind))
   return ['work', 'shifts', 'corrections', 'training'].includes(row.kind) && row.data.employee === user.scope
 }
 export function validateWorkChecklist(row: Entry, answers: unknown) {
@@ -438,7 +439,10 @@ export function transition(user: Actor, id: string, target: unknown, input: Reco
     'field-reviews': {},
     'custom-roles': {},
     contracts: manager ? { Draft: ['Active', 'Cancelled'], Active: ['Expired'] } : {},
-    requests: manager || supervisor ? { Open: ['In review'], 'In review': ['Resolved'] } : {},
+    requests: manager || supervisor ? {
+      Open: ['In review'], 'In review': ['Resolved'], Assigned: ['In progress', 'Resolved'],
+      'In progress': ['Resolved'], Resolved: ['Closed'],
+    } : user.role === 'employee' && row.data.employee === user.scope ? { Assigned: ['In progress'], 'In progress': ['Resolved'] } : {},
     training: manager ? { Assigned: ['Completed'] } : {},
     'purchase-orders': manager || role === 'inventory-manager' ? { Draft: ['Ordered', 'Cancelled'], Ordered: ['Cancelled'] } : {},
     'safety-documents': manager ? { Draft: ['In review'], 'In review': ['Draft', 'Active'], Active: ['Archived'] } : {},
@@ -501,11 +505,13 @@ export function transition(user: Actor, id: string, target: unknown, input: Reco
   if (row.kind === 'requests' && next === 'Resolved') {
     requireThat(typeof input.resolution === 'string' && input.resolution.trim().length > 0 && input.resolution.length <= 1000, 'Enter a resolution of up to 1000 characters.')
     row.data.resolution = input.resolution.trim()
+    row.data.resolvedAt = new Date().toISOString()
   }
   if (row.kind === 'requests' && next === 'Resolved') {
     const location = entry(user.tenant, row.data.site)
     if (location) notify(user.tenant, { role: 'customer', scope: location.data.customer }, 'resolved:' + id, 'Request resolved: ' + row.title)
   }
+  if (row.kind === 'requests' && next === 'Closed') row.data.closedAt = new Date().toISOString()
   if (row.kind === 'corrections' && next === 'Ready for review') {
     notify(user.tenant, { role: 'management' }, 'review:' + id, 'Correction ready for review: ' + row.title)
   }
@@ -516,6 +522,40 @@ export function transition(user: Actor, id: string, target: unknown, input: Reco
   update(user.tenant, row)
   audit(user.tenant, user.id, 'status:' + next, id)
 }
+export function assignRequest(user: Actor, id: string, employee: unknown) {
+  requireThat(isManager(user) || isSiteSupervisor(user), 'Permission denied.', 403)
+  const request = accessible(user, id)
+  requireThat(request.kind === 'requests' && ['In review', 'Assigned', 'In progress'].includes(request.status), 'Review the request before assigning it.')
+  requireThat(typeof employee === 'string', 'Choose an active employee.')
+  const worker = accessible(user, employee)
+  requireThat(worker.kind === 'workforce' && worker.status === 'Active', 'Choose an active employee.')
+  if (request.data.employee === employee) return
+  request.data.employee = employee
+  request.data.assignedAt = new Date().toISOString()
+  request.status = 'Assigned'
+  update(user.tenant, request)
+  notify(user.tenant, { role: 'employee', scope: employee }, 'request-assigned:' + randomUUID(), 'Service request assigned: ' + request.title)
+  audit(user.tenant, user.id, 'request:assigned', id)
+}
+
+export function recordRequestFeedback(user: Actor, id: string, rating: unknown, feedback: unknown) {
+  requireThat(user.role === 'customer', 'Permission denied.', 403)
+  const request = accessible(user, id)
+  requireThat(request.kind === 'requests' && ['Resolved', 'Closed'].includes(request.status), 'Feedback is available after resolution.')
+  requireThat(typeof rating === 'string' && /^[1-5]$/.test(rating) && typeof feedback === 'string' && feedback.length <= 1000,
+    'Choose a rating from 1 to 5. Feedback can be up to 1000 characters.')
+  if (request.data.feedbackRating) {
+    requireThat(request.data.feedbackRating === rating && (request.data.feedback ?? '') === feedback.trim(), 'Feedback has already been recorded.', 409)
+    return
+  }
+  request.data.feedbackRating = rating
+  request.data.feedback = feedback.trim()
+  request.data.feedbackAt = new Date().toISOString()
+  update(user.tenant, request)
+  notify(user.tenant, { role: 'management' }, 'request-feedback:' + id, 'Customer feedback received: ' + request.title)
+  audit(user.tenant, user.id, 'request:feedback', id)
+}
+
 export function generate(user: Actor, recordAudit = true) {
   requireThat(isManager(user), 'Permission denied.', 403)
   let count = 0

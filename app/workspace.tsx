@@ -525,7 +525,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   const canReview = manager || supervisor || user.role === 'quality-officer'
   const canResolveRequests = manager || supervisor
   const canEditWork = manager || user.role === 'employee'
-  const rolePages = manager ? undefined : permissions ? permissions.pages : supervisor ? ['overview', 'work', 'sites', 'workforce', 'field-reviews', 'inspection-templates', 'inspections', 'corrections', 'requests', 'safety-documents'] : user.role === 'customer' ? ['overview', 'sites', 'requests', 'service-reports'] : ['overview', 'work', 'sites', 'shifts', 'corrections', 'training', 'safety-documents']
+  const rolePages = manager ? undefined : permissions ? permissions.pages : supervisor ? ['overview', 'work', 'sites', 'workforce', 'field-reviews', 'inspection-templates', 'inspections', 'corrections', 'requests', 'safety-documents'] : user.role === 'customer' ? ['overview', 'sites', 'requests', 'service-reports'] : ['overview', 'work', 'sites', 'shifts', 'corrections', 'training', 'safety-documents', 'requests']
   const exports = snapshot.operationalReports ?? []
   const allowed = rolePages && (exports.length ? [...rolePages, 'operational-reports'] : rolePages)
   const current = allowed && !allowed.includes(page) ? 'overview' : page
@@ -604,9 +604,10 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
     const next = pending || (!canEditWork && row.kind === 'work') || user.role === 'auditor' ? undefined : row.kind === 'work' ? { Open: 'In progress', 'In progress': 'Completed' }[row.status]
       : row.kind === 'shifts' ? { Scheduled: 'Checked in', 'Checked in': 'Checked out' }[row.status]
       : row.kind === 'corrections' ? { Open: 'Ready for review', 'Ready for review': canReview && !needsReinspection ? 'Verified' : undefined }[row.status]
-      : row.kind === 'requests' && canResolveRequests ? { Open: 'In review', 'In review': 'Resolved' }[row.status]
+      : row.kind === 'requests' && canResolveRequests ? { Open: 'In review', 'In review': 'Resolved', Assigned: 'In progress', 'In progress': 'Resolved', Resolved: 'Closed' }[row.status]
+      : row.kind === 'requests' && user.role === 'employee' ? { Assigned: 'In progress', 'In progress': 'Resolved' }[row.status]
       : row.kind === 'training' && manager && row.status === 'Assigned' && row.data.passingScore === undefined ? 'Completed' : undefined
-    const actionName = next ? ({ 'In progress': 'Start work', Completed: row.kind === 'work' ? 'Complete work' : 'Mark completed', 'Checked in': 'Check in', 'Checked out': 'Check out', 'Ready for review': 'Submit for review', Verified: 'Verify correction', 'In review': 'Start review', Resolved: 'Resolve request' }[next] || next) : ''
+    const actionName = next ? ({ 'In progress': row.kind === 'requests' ? 'Start request' : 'Start work', Closed: 'Close request', Completed: row.kind === 'work' ? 'Complete work' : 'Mark completed', 'Checked in': 'Check in', 'Checked out': 'Check out', 'Ready for review': 'Submit for review', Verified: 'Verify correction', 'In review': 'Start review', Resolved: 'Resolve request' }[next] || next) : ''
     return <>
       {canReview && needsReinspection && row.status === 'Ready for review' && originalInspection?.data.inspector !== user.id && <button className="button primary" onClick={() => {
         setReinspection({ ...row, data: { ...row.data, work: originalInspection!.data.work } })
@@ -814,6 +815,30 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         event.preventDefault()
         void run({ action: 'assign-work', id: row.id, ...formValues(event.currentTarget) }, undefined, 'Work order reassigned.')
       }}><h3>{t('Reassign work')}</h3><label>{t('Employee')}<select name="employee" required defaultValue=""><option value="">{t('Choose employee')}</option>{rows('workforce').filter(item => item.status === 'Active' && item.id !== row.data.employee).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><button className="button secondary" disabled={busy}>{t('Reassign')}</button></form>}
+      {row.kind === 'requests' && canResolveRequests && ['In review', 'Assigned', 'In progress'].includes(row.status) && <form className="form action-form" onSubmit={event => {
+        event.preventDefault()
+        void run({ action: 'assign-request', id: row.id, ...formValues(event.currentTarget) })
+      }}>
+        <label>{t('Assigned employee')}<select name="employee" required defaultValue={row.data.employee ?? ''}>
+          <option value="" disabled>{t('Choose employee')}</option>{rows('workforce').filter(worker => worker.status === 'Active').map(worker =>
+            <option key={worker.id} value={worker.id}>{worker.title}</option>)}
+        </select></label>
+        <button className="button secondary" disabled={busy}>{t('Assign request')}</button>
+      </form>}
+      {row.kind === 'requests' && row.data.feedbackRating && <section className="action-form">
+        <h3>{t('Customer feedback')}</h3><p>{row.data.feedbackRating} / 5</p>{row.data.feedback && <p>{row.data.feedback}</p>}
+      </section>}
+      {row.kind === 'requests' && user.role === 'customer' && ['Resolved', 'Closed'].includes(row.status) && !row.data.feedbackRating && <form className="form action-form" onSubmit={event => {
+        event.preventDefault()
+        void run({ action: 'request-feedback', id: row.id, ...formValues(event.currentTarget) })
+      }}>
+        <h3>{t('Customer feedback')}</h3>
+        <label>{t('Rating')}<select name="rating" required defaultValue=""><option value="" disabled>{t('Select rating')}</option>
+          {[1, 2, 3, 4, 5].map(value => <option key={value} value={value}>{value} / 5</option>)}
+        </select></label>
+        <label>{t('Feedback notes')}<textarea name="feedback" maxLength={1000} /></label>
+        <button className="button primary" disabled={busy}>{t('Submit feedback')}</button>
+      </form>}
       {row.kind === 'work' && (manager || supervisor) && rows('field-reviews').filter(item => item.data.work === row.id).map(review =>
         <button key={review.id} className="button secondary" onClick={() => setSelected(review.id)}>{t('Supplemental field evidence')} · {t(review.status)}</button>
       )}

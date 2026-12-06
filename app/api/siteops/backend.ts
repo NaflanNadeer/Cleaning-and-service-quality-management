@@ -19,7 +19,7 @@ import QRCode from 'qrcode'
 import sharp from 'sharp'
 import { actor, hash, matches, passwordHash, startSession } from '../../../lib/auth'
 import { add, audit, db, entries, entry, transaction } from '../../../lib/db'
-import { accessible, accountPermissions, assignAccountRole, saveCustomRole, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, recordSupplierRefund, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, notifySiteSupervisors, validateWorkChecklist, reviewFieldEvidence, visible } from '../../../lib/operations'
+import { accessible, accountPermissions, assignAccountRole, assignRequest, recordRequestFeedback, saveCustomRole, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, recordSupplierRefund, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, notifySiteSupervisors, validateWorkChecklist, reviewFieldEvidence, visible } from '../../../lib/operations'
 
 import { contractMetrics, previousReportingMonth } from '../../../lib/contract-metrics'
 import { qatarDate } from '../../../lib/catalog'
@@ -270,8 +270,8 @@ export async function GET(req: NextRequest) {
       user: { id: user.id, mfa: !!db.prepare('SELECT 1 FROM second_factors WHERE account=? AND enabled=1').get(identity), name: user.name, role: workspaceRole(user), email: user.demo ? '' : user.email, demo: !!user.demo },
       entries: rows.map(row => {
         const { qr: locationToken, ...data } = row.data
-        if (user.role === 'customer' && row.kind === 'requests') {
-          return { ...row, data: { site: data.site, priority: data.priority, details: data.details, ...(data.resolution ? { resolution: data.resolution } : {}) } }
+        if (['customer', 'employee'].includes(user.role) && row.kind === 'requests') {
+          return { ...row, data: { site: data.site, priority: data.priority, details: data.details, ...(data.resolution ? { resolution: data.resolution } : {}), ...(data.feedbackRating ? { feedbackRating: data.feedbackRating, feedback: data.feedback } : {}) } }
         }
         if (!isManager(user) && row.kind === 'workforce') return { ...row, data: { team: data.team, site: data.site } }
         if (!isManager(user) && row.kind === 'contracts') {
@@ -585,6 +585,8 @@ export async function POST(req: NextRequest) {
           transition(user, id, body.status, body)
           break
         case 'review-field-evidence': reviewFieldEvidence(user, id, body.decision, body.notes); break
+        case 'assign-request': assignRequest(user, id, body.employee); break
+        case 'request-feedback': recordRequestFeedback(user, id, body.rating, body.feedback); break
         case 'sla-exception': exceptSla(user, id, body.reason); break
         case 'generate': return { count: generate(user) }
         case 'amend-contract': return { id: amendContract(user, id, body) }

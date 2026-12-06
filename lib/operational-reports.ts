@@ -57,8 +57,8 @@ const reports: Record<OperationalReport, Report> = {
   },
   complaints: {
     kinds: ['requests'], date: createdDay,
-    columns: ['Request', 'Location', 'Opened (UTC)', 'Priority', 'Status', 'Resolution'],
-    cells: (row, title) => [row.title, title(row.data.site), row.created, row.data.priority, row.status, row.data.resolution ?? ''],
+    columns: ['Request', 'Location', 'Opened (UTC)', 'Priority', 'Status', 'Resolution', 'Resolved (UTC)', 'Closed (UTC)', 'Rating'],
+    cells: (row, title) => [row.title, title(row.data.site), row.created, row.data.priority, row.status, row.data.resolution ?? '', row.data.resolvedAt ?? '', row.data.closedAt ?? '', row.data.feedbackRating ?? ''],
   },
   sla: {
     kinds: ['requests', 'corrections'], date: row => qatarDay(row.data.slaDueAt),

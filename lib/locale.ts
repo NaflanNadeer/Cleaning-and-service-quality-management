@@ -1,6 +1,18 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  'Start request': 'بدء معالجة الطلب',
+  'Close request': 'إغلاق الطلب',
+  'Assigned employee': 'الموظف المكلّف',
+  'Assign request': 'إسناد الطلب',
+  'Customer feedback': 'ملاحظات العميل',
+  'Rating': 'التقييم',
+  'Select rating': 'اختر التقييم',
+  'Feedback notes': 'ملاحظات التقييم',
+  'Submit feedback': 'إرسال التقييم',
+  'Feedback has already been recorded.': 'تم تسجيل التقييم بالفعل.',
+  'Feedback is available after resolution.': 'يمكن إرسال التقييم بعد معالجة الطلب.',
+  'Review the request before assigning it.': 'راجع الطلب قبل إسناده.',
 
   'Xero confirmation is pending. Review the draft in Xero.': 'تأكيد Xero قيد الانتظار. راجع المسودة في Xero.',
   'This bill is awaiting Xero confirmation. Check Xero before sending it again.': 'تنتظر هذه الفاتورة تأكيد Xero. راجع Xero قبل إعادة الإرسال.',
@@ -658,6 +670,8 @@ export function translate(locale: Locale, text: string) {
 }
 
 const arabicNotificationPrefixes: Record<string, string> = {
+  "Service request assigned: ": "طلب خدمة مسند: ",
+  "Customer feedback received: ": "تم استلام ملاحظات العميل: ",
   "New urgent service request: ": "طلب خدمة عاجل جديد: ",
   "New normal service request: ": "طلب خدمة عادي جديد: ",
   "You have a new corrective action: ": "لديك إجراء تصحيحي جديد: ",

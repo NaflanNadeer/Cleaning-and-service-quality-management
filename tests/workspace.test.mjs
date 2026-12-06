@@ -146,11 +146,27 @@ test('two tenants, employee evidence, inspection, customer requests and account 
   await customerUser.send({ action: 'login', email: 'client@example.test', password })
   const request = (await customerUser.send({ action: 'create', module: 'requests', title: 'Additional service', site, priority: 'Normal', details: 'Synthetic request' })).id
   await owner.send({ action: 'status', id: request, status: 'In review' })
-  await owner.send({ action: 'status', id: request, status: 'Resolved', resolution: 'Service scheduled' })
+  assert.equal((await (await worker.get()).json()).entries.some(row => row.id === request), false)
+  await owner.send({ action: 'assign-request', id: request, employee })
+  await other.send({ action: 'assign-request', id: request, employee }, 404)
+  assert.equal((await (await worker.get()).json()).entries.find(row => row.id === request).status, 'Assigned')
+  await worker.send({ action: 'status', id: request, status: 'In progress' })
+  await worker.send({ action: 'status', id: request, status: 'Resolved', resolution: 'Service scheduled' })
+  const feedback = { action: 'request-feedback', id: request, rating: '5', feedback: 'Clear follow-up.' }
+  await worker.send(feedback, 403)
+  await customerUser.send(feedback)
+  await customerUser.send(feedback)
+  await customerUser.send({ ...feedback, rating: '4' }, 409)
+  await owner.send({ action: 'status', id: request, status: 'Closed' })
   await owner.send({ action: 'publish-report', site, start: date, end: date })
   const customerEntries = (await (await customerUser.get()).json()).entries
   assert.deepEqual(new Set(customerEntries.map(row => row.kind)), new Set(['sites', 'requests', 'service-reports']))
   assert.equal(customerEntries.find(row => row.id === request).data.resolution, 'Service scheduled')
+  const closedRequest = customerEntries.find(row => row.id === request)
+  assert.equal(closedRequest.status, 'Closed')
+  assert.equal(closedRequest.data.feedbackRating, '5')
+  assert.equal(closedRequest.data.employee, undefined)
+
   const report = customerEntries.find(row => row.kind === 'service-reports')
   for (const language of ['en', 'ar']) {
     const download = await customerUser.get('?report-pdf=' + report.id + '&language=' + language)
