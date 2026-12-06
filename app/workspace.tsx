@@ -25,6 +25,7 @@ type Snapshot = {
   permissions?: WorkspacePermissions
   operationalReports?: OperationalReport[]
   accountingIntegration?: boolean
+  xeroIntegration?: { connected: boolean; bills: Entry[] }
   googleLinked?: boolean
   events: { action: string; entry: string; at: string }[]
   notifications: { id: string; message: string; created: string; read: number }[]
@@ -33,6 +34,77 @@ type Snapshot = {
   aiPolish?: boolean
   scopedSite?: string
   subscription?: { plan: string; monthlyQar: number; sites: number; employees: number; trial: boolean; trialEnd: number | null }
+}
+function XeroSettings({ state, locale, busy, run }: { state: NonNullable<Snapshot['xeroIntegration']>; locale: Locale;
+  busy: boolean; run: (payload: Payload, done?: (result: Record<string, unknown>) => void, message?: string) => Promise<void> }) {
+  const t = (text: string) => translate(locale, text)
+  const [month, setMonth] = useState(qatarDate().slice(0, 7))
+  const [page, setPage] = useState<number | null>(1)
+  const [syncCount, setSyncCount] = useState<number>()
+  return <section className="panel operator-form">
+    <h2>{t('Xero supplier bills')}</h2>
+    {state.connected ? <>
+      <form className="form" onSubmit={event => {
+        event.preventDefault()
+        if (page === null) return
+        void run({ action: 'sync-xero-bills', month, page }, result => {
+          setSyncCount(Number(result.count))
+          setPage(typeof result.nextPage === 'number' ? result.nextPage : null)
+        }, '')
+      }}>
+        <label>{t('Month')}<input type="month" value={month} onChange={event => { setMonth(event.target.value); setPage(1); setSyncCount(undefined) }} required /></label>
+        <button className="button primary" disabled={busy || page === null}>{t(page === 1 ? 'Sync supplier bills' : 'Sync next page')}</button>
+      </form>
+      {syncCount !== undefined && <p role="status">{t('Bills received')} · {syncCount}</p>}
+      <button className="button secondary" disabled={busy} onClick={() => {
+        if (window.confirm(t('Disconnect this Xero organization?'))) void run({ action: 'disconnect-xero' })
+      }}>{t('Disconnect Xero')}</button>
+      {state.bills.length > 0 && <div className="table-scroll"><table><caption>{t('Recent synchronized bills')}</caption><thead><tr>
+        {['Reference', 'Date', 'Status', 'Amount', 'Balance due'].map(label => <th key={label}>{t(label)}</th>)}
+      </tr></thead><tbody>{state.bills.map(bill => <tr key={bill.id}>
+        <td>{bill.data.reference}</td><td>{formatDate(bill.data.date, locale)}</td><td>{t(bill.status)}</td>
+        <td>{formatCurrency(Number(bill.data.amountMinor) / 100, locale)}</td><td>{formatCurrency(Number(bill.data.dueMinor) / 100, locale)}</td>
+      </tr>)}</tbody></table></div>}
+    </> : <form className="form" onSubmit={event => {
+      event.preventDefault()
+      const form = event.currentTarget
+      void run({ action: 'connect-xero', ...formValues(form) }, () => { form.reset(); setPage(1); setSyncCount(undefined) })
+    }}>
+      <p>{t('Connect a Xero Custom Connection to read QAR supplier bills.')}</p>
+      <label>{t('Client ID')}<input name="clientId" autoComplete="off" maxLength={128} required /></label>
+      <label>{t('Client secret')}<input name="clientSecret" type="password" autoComplete="new-password" maxLength={256} required /></label>
+      <button className="button primary" disabled={busy}>{t('Connect Xero')}</button>
+    </form>}
+  </section>
+}
+type Forecast = ReturnType<typeof import('../lib/contract-forecast').forecastContracts>
+function ContractForecast({ locale, account }: { locale: Locale; account: string }) {
+  const [result, setResult] = useState<{ account: string; data?: Forecast }>()
+  const t = (text: string) => translate(locale, text)
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetch(endpoint + '?contract-report=forecast', { signal: controller.signal, cache: 'no-store' })
+      .then(async response => {
+        if (!response.ok) throw new Error('Report unavailable.')
+        setResult({ account, data: await response.json() })
+      }).catch(() => { if (!controller.signal.aborted) setResult({ account }) })
+    return () => controller.abort()
+  }, [account])
+  const current = result?.account === account ? result : undefined
+  const currency = (value: number) => formatCurrency(value / 100, locale)
+  return <section className="panel table-panel">
+    <div className="panel-heading"><div><h2>{t('Three-month contract forecast')}</h2>
+      <p>{t('Revenue follows active contract dates. Estimated costs use recorded costs per covered day from up to three completed months.')}</p></div></div>
+    {!current ? <p role="status">{t('Loading report…')}</p> : !current.data ? <p role="alert">{t('Report unavailable.')}</p> :
+      !current.data.contracts.length ? <p>{t('No contracts cover the forecast period.')}</p> : <div className="table-scroll"><table>
+        <thead><tr>{['Contract', 'Month', 'Scheduled revenue', 'Estimated costs', 'Estimated contribution', 'Months with cost data'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
+        <tbody>{current.data.contracts.flatMap(contract => contract.periods.filter(period => period.coveredDays > 0).map(period =>
+          <tr key={contract.id + period.month}><td>{contract.title}</td><td>{period.month}</td><td>{currency(period.revenue)}</td>
+            <td>{period.costs === null ? t('Insufficient cost data') : currency(period.costs)}</td>
+            <td>{period.contribution === null ? '—' : currency(period.contribution)}</td><td>{contract.observedMonths}</td></tr>
+        ))}</tbody>
+      </table></div>}
+  </section>
 }
 type ContractDriver = {
   id: string; title: string; margin: number | null; priorMargin: number | null; materialsBudget: number | null
@@ -776,6 +848,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           const percentage = metrics.scheduled ? Math.round(100 * metrics.onTime / metrics.scheduled) + '% · Target ' + contract.data.target + '%' : '—'
           return <tr key={contract.id}><td>{contract.title}</td><td>{metrics.revenue === null ? '—' : currency(metrics.revenue / 100)}</td><td>{currency(metrics.cash / 100)}</td><td>{metrics.budget === null ? '—' : currency(metrics.budget / 100)}</td><td>{currency(metrics.costs / 100)}</td><td>{metrics.contribution === null ? '—' : currency(metrics.contribution / 100)}</td><td>{metrics.margin === null ? '—' : metrics.margin.toFixed(1) + '%'}</td><td>{percentage}</td><td>{displayDate(contract.data.end)}</td></tr>
         })}</tbody></table></div>{!rows('contracts').length && <div className="empty">{t('Add a contract to see financial records.')}</div>}</section></>}
+        {current === 'reports' && (manager || user.role === 'finance-officer') && <ContractForecast locale={locale} account={user.id} />}
         {current === 'reports' && (manager || user.role === 'finance-officer') && <ContractDrivers month={reportMonth} locale={locale} account={user.id} />}
         {current === 'service-reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> {t('SERVICE PERFORMANCE')}</div><h1>{t('Service reports')}</h1><p>{t('Published service summaries for customer locations.')}</p></div>{manager && <button className="button primary" onClick={() => open('publish-report')}><Plus size={18} /> Publish report</button>}</div><section className="panel table-panel">{rows('service-reports').length ? <div className="table-scroll"><table><thead><tr><th>{t('Location')}</th><th>{t('Period')}</th><th>{t('Work completed')}</th><th>{t('Inspections')}</th><th>{t('Quality score')}</th><th>{t('SLA compliance')}</th><th>{t('Download')}</th></tr></thead><tbody>{rows('service-reports').map(report => <tr key={report.id}><td>{report.data.location}</td><td>{displayDate(report.data.start)} – {displayDate(report.data.end)}</td><td>{report.data.completed} / {report.data.scheduled}</td><td>{report.data.inspections}</td><td>{report.data.average}</td><td>{report.data.slaMet === undefined ? '—' : t('Met') + ' ' + report.data.slaMet + ' · ' + t('Missed') + ' ' + report.data.slaMissed}</td><td><a className="button secondary" href={endpoint + '?report-pdf=' + encodeURIComponent(report.id) + '&language=' + locale}><ArrowDownToLine size={15} /> PDF</a></td></tr>)}</tbody></table></div> : <div className="empty"><FileCheck2 size={26} /><strong>{t('No published reports')}</strong></div>}</section></>}
         {current === 'intelligence' && <><div className="page-heading"><div><div className="eyebrow"><i /> {t('MANAGEMENT')}</div><h1>Operations intelligence</h1><p>{t('Analyze actual workload, service quality and stock levels across your locations.')}</p></div></div>
@@ -810,6 +883,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
             void run({ action: 'save-custom-role', id: roleEditor === 'new' ? '' : roleEditor, ...fields }, () => setRoleEditor(undefined))
           }} />}
         </section>}
+        {current === 'settings' && snapshot.xeroIntegration && <XeroSettings key={user.id} state={snapshot.xeroIntegration} locale={locale} busy={busy} run={run} />}
         {current === 'settings' && user.role === 'owner' && !user.demo && <section className="panel operator-form"><h2>{t('Accounting integration')}</h2>
           <p>{t('Use a bearer key to export financial records by month from /api/integrations/v1/accounting.')}</p>
           <div className="heading-actions">

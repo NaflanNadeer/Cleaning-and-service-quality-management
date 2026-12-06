@@ -1,3 +1,5 @@
+import { configureXero, disconnectXero, syncXeroBills, xeroAvailable, xeroConnection } from '../../../lib/xero-sync'
+import { forecastContracts } from '../../../lib/contract-forecast'
 import { automaticPaymentSetting, disableAutomaticPayment, startAutomaticPaymentSetup } from '../../../lib/automatic-payments'
 import { googleConfig, googleIdentity, googleStart, googleState, validateGoogleState } from '../../../lib/google-signin'
 import { availableOperationalReports, isOperationalReport, operationalReportRows } from '../../../lib/operational-reports'
@@ -182,11 +184,12 @@ export async function GET(req: NextRequest) {
     if (query.has('contract-report')) {
       requireThat(isManager(user) || workspaceRole(user) === 'finance-officer', 'Permission denied.', 403)
       const report = query.get('contract-report')
-      requireThat(report === 'renewals' || report === 'contribution' || report === 'drivers', 'Choose a contract report.')
+      requireThat(report === 'renewals' || report === 'contribution' || report === 'drivers' || report === 'forecast', 'Choose a contract report.')
       const contracts = rows.filter(row => row.kind === 'contracts')
       const today = qatarDate()
       const month = query.get('month') ?? today.slice(0, 7)
       if (report !== 'renewals') requireThat(month >= '0001-01' && /^\d{4}-(0[1-9]|1[0-2])$/.test(month), 'Choose a valid reporting month.')
+      if (report === 'forecast') return json(forecastContracts(contracts, rows, today))
       if (report === 'drivers') {
         const previous = previousReportingMonth(month)
         const issued = contracts.filter(row => ['Active', 'Expired'].includes(row.status))
@@ -281,6 +284,11 @@ export async function GET(req: NextRequest) {
         return { ...row, data: locationToken && isManager(user) ? { ...data, hasQr: 'true' } : data }
       }),
       googleLinked: !user.demo && !!googleConfig() ? !!db.prepare('SELECT 1 FROM google_identities WHERE account=?').get(identity) : undefined,
+      xeroIntegration: user.role === 'owner' && !user.demo && xeroAvailable() ? (() => {
+        const connection = xeroConnection(user.tenant)
+        return { connected: !!connection, bills: connection ? all.filter(row => row.kind === 'xero-bills' && row.data.connection === connection.id)
+          .sort((a, b) => b.data.date.localeCompare(a.data.date)).slice(0, 100) : [] }
+      })() : undefined,
       accountingIntegration: user.role === 'owner' ? all.some(row => row.kind === 'accounting-key' && row.status === 'Active') : undefined,
       operationalReports, permissions: customRole ? permissions : undefined,
       accounts, events, scopedSite, notificationSettings: user.demo ? undefined : deliverySettings(user.id), aiPolish: isManager(user) && !!process.env.SITEOPS_OPENAI_KEY && !user.demo,
@@ -559,6 +567,7 @@ export async function POST(req: NextRequest) {
     }
     if (action === 'insight') return json({ insight: await insight(requestUser, body.mode, body.polish === true) })
     if (action === 'setup-automatic-payment') return json({ url: await startAutomaticPaymentSetup(requestUser) })
+    if (action === 'sync-xero-bills') return json(await syncXeroBills(requestUser, body.month, body.page))
     if (action === 'start-checkout') return json({ url: await startCheckout(requestUser, id) })
     const result = transaction(() => {
       const user = getActor(req)
@@ -598,6 +607,8 @@ export async function POST(req: NextRequest) {
           db.prepare('DELETE FROM google_identities WHERE account=?').run(identityFor(user.id))
           audit(user.tenant, user.id, 'account:google-unlinked', user.id)
           break
+        case 'connect-xero': configureXero(user, body); break
+        case 'disconnect-xero': disconnectXero(user); break
         case 'rotate-accounting-key':
         case 'revoke-accounting-key': {
           requireThat(user.role === 'owner' && !user.demo, 'Permission denied.', 403)

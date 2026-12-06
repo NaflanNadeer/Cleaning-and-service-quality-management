@@ -1,5 +1,6 @@
 const site = process.env.SITEOPS_PUBLIC_URL
 const includeProviders = process.argv.includes('--providers')
+const requirePostgres = process.argv.includes('--require-postgres')
 
 async function check(label: string, verify: () => Promise<boolean>) {
   try {
@@ -35,7 +36,9 @@ async function readiness() {
     }),
     check('Database readiness', async () => {
       const response = await request('/api/health')
-      return response.ok && (await response.json()).status === 'ready'
+      if (!response.ok) return false
+      const readiness = await response.json()
+      return readiness.status === 'ready' && (!requirePostgres || readiness.storage === 'postgresql')
     }),
     check('Cron authentication', async () => (await request('/api/cron')).status === 401),
     check('Stripe webhook authentication', async () => {

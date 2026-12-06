@@ -47,8 +47,8 @@ before(async () => {
     await pgFixture.query('CREATE SCHEMA ' + pgSchema)
   }
   const { DATABASE_URL, POSTGRES_URL, STORAGE_DATABASE_URL, SITEOPS_BACKEND_URL, VERCEL, ...testEnvironment } = process.env
-  server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(port)], {
-    env: { ...testEnvironment, ...(pgUrl ? { DATABASE_URL: pgUrl.href, VERCEL: '1', CRON_SECRET: 'test-cron-secret' } : {}), SITEOPS_GOOGLE_CLIENT_ID: 'synthetic-google-client', SITEOPS_GOOGLE_CLIENT_SECRET: 'synthetic-google-secret', SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, STRIPE_SECRET_KEY: 'synthetic-provider-key', STRIPE_WEBHOOK_SECRET: 'synthetic-webhook-secret' },
+  server = spawn(process.execPath, ['--require', './tests/provider-fixtures.cjs', 'node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(port)], {
+    env: { ...testEnvironment, ...(pgUrl ? { DATABASE_URL: pgUrl.href, VERCEL: '1', CRON_SECRET: 'test-cron-secret' } : {}), SITEOPS_INTEGRATION_KEY: '1a'.repeat(32), SITEOPS_GOOGLE_CLIENT_ID: 'synthetic-google-client', SITEOPS_GOOGLE_CLIENT_SECRET: 'synthetic-google-secret', SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, STRIPE_SECRET_KEY: 'synthetic-provider-key', STRIPE_WEBHOOK_SECRET: 'synthetic-webhook-secret' },
     stdio: 'inherit',
   })
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -212,6 +212,13 @@ test('demo dashboard and navigation render at desktop and mobile widths', async 
     await page.getByRole('button', { name: 'التقارير', exact: true }).click()
     await page.getByRole('heading', { name: 'التقارير', exact: true }).waitFor()
     await page.getByRole('columnheader', { name: 'المكتمل في الموعد' }).waitFor()
+    await page.emulateMedia({ media: 'print' })
+    const printed = await page.getByRole('columnheader', { name: 'المكتمل في الموعد' }).evaluate(element => ({
+      align: getComputedStyle(element).textAlign, direction: getComputedStyle(element).direction, wrap: getComputedStyle(element).whiteSpace,
+    }))
+    assert.deepEqual(printed, { align: 'start', direction: 'rtl', wrap: 'normal' })
+    await page.emulateMedia({ media: 'screen' })
+
     await page.getByRole('link', { name: 'تنزيل ملف CSV للمساهمة' }).waitFor()
     await page.getByRole('button', { name: 'فتح قائمة التنقل' }).click()
     await page.getByRole('button', { name: 'الإعدادات', exact: true }).click()
@@ -1102,7 +1109,7 @@ test('automatic collection guards pending invoices and settles signed Stripe eve
   const owner = client('192.0.2.80')
   const email = 'automatic-payment-owner@example.test'
   await owner.send({ action: 'register', name: 'Automatic payment checks', email, password: 'synthetic-autopay-password' })
-  assert.deepEqual(await (await fetch(base + '/api/health')).json(), { status: 'ready' })
+  assert.deepEqual(await (await fetch(base + '/api/health')).json(), { status: 'ready', storage: process.env.SITEOPS_TEST_POSTGRES_URL ? 'postgresql' : 'sqlite' })
   const { tenant } = await fixture('SELECT tenant FROM accounts WHERE email=?', email)
   await fixture('INSERT INTO invoices(id,tenant,plan,amount_minor,period,issued) VALUES(?,?,?,?,?,?)', 'autopay-test-invoice', tenant, 'Starter', 14900, '2026-12', new Date().toISOString())
   await fixture('INSERT INTO automatic_payment_attempts VALUES(?,?,?,?,?,NULL,?)',
@@ -1126,4 +1133,56 @@ test('automatic collection guards pending invoices and settles signed Stripe eve
   assert.ok(invoice.paid)
   assert.equal(invoice.automaticStatus, 'paid')
   assert.equal(Number((await fixture("SELECT COUNT(*) AS count FROM audit WHERE entry=? AND action='invoice:autopay-collected'", invoice.id)).count), 1)
+})
+
+
+test('Xero supplier synchronization is encrypted, tenant-specific and repeatable', async () => {
+  const owner = client('192.0.2.83')
+  const other = client('192.0.2.84')
+  const password = 'synthetic-xero-password'
+  await owner.send({ action: 'register', name: 'Xero workspace', email: 'xero-owner@example.test', password })
+  await other.send({ action: 'register', name: 'Separate Xero workspace', email: 'xero-other@example.test', password })
+  const sync = { action: 'sync-xero-bills', month: '2026-12', page: 1 }
+  await other.send(sync, 409)
+  await owner.send({ action: 'connect-xero', clientId: 'synthetic-xero-client', clientSecret: 'synthetic-xero-secret' })
+  assert.equal((await owner.send(sync)).count, 1)
+  assert.equal((await owner.send(sync)).count, 1)
+  const snapshot = await (await owner.get()).json()
+  assert.equal(snapshot.xeroIntegration.bills.length, 1)
+  assert.equal(snapshot.xeroIntegration.bills[0].data.dueMinor, '2550')
+  assert.equal(JSON.stringify(snapshot).includes('synthetic-xero-secret'), false)
+  assert.equal((await (await other.get()).json()).xeroIntegration.bills.length, 0)
+  await owner.send({ action: 'disconnect-xero' })
+  await owner.send(sync, 409)
+  const stored = await fixture("SELECT data FROM entries WHERE kind='xero-connection' AND status='Revoked'")
+  assert.equal(stored.data, '{}')
+})
+
+test('contract forecast prorates active revenue and estimates costs from completed months', async () => {
+  const owner = client('192.0.2.85')
+  await owner.send({ action: 'register', name: 'Forecast workspace', email: 'forecast-owner@example.test', password: 'synthetic-forecast-password' })
+  const create = async (module, fields) => (await owner.send({ action: 'create', module, ...fields })).id
+  const customer = await create('customers', { title: 'Forecast customer', contact: 'Example', email: 'forecast-contact@example.test' })
+  const site = await create('sites', { title: 'Forecast site', customer, kind: 'Site' })
+  const now = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const prior = new Date(now.slice(0, 7) + '-01T00:00:00Z')
+  prior.setUTCMonth(prior.getUTCMonth() - 1)
+  const start = prior.toISOString().slice(0, 10)
+  prior.setUTCMonth(prior.getUTCMonth() + 1, 0)
+  const historicalDays = prior.getUTCDate()
+  const future = new Date(now.slice(0, 7) + '-01T00:00:00Z')
+  future.setUTCMonth(future.getUTCMonth() + 1, 15)
+  const end = future.toISOString().slice(0, 10)
+  const daysInFutureMonth = new Date(Date.UTC(future.getUTCFullYear(), future.getUTCMonth() + 1, 0)).getUTCDate()
+  const contract = await create('contracts', { title: 'Forecast contract', site, start, end, amount: '1500.00', target: '95', scope: 'Cleaning' })
+  await owner.send({ action: 'status', id: contract, status: 'Active' })
+  await create('costs', { title: 'Forecast source', contract, date: start, amount: String(historicalDays * 10), category: 'Labour' })
+  const response = await owner.get('?contract-report=forecast')
+  assert.equal(response.status, 200)
+  const { contracts } = await response.json()
+  assert.equal(contracts[0].observedMonths, 1)
+  const [first, second] = contracts[0].periods
+  assert.equal(first.revenue, Math.round(150000 * 15 / daysInFutureMonth))
+  assert.equal(first.costs, 15000)
+  assert.equal(second.coveredDays, 0)
 })

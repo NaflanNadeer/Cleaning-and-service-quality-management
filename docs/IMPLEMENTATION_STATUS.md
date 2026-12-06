@@ -32,8 +32,8 @@ The current implementation uses Next.js and TypeScript with SQLite for local or 
 
 - Live Google OAuth consent and callback verification with configured credentials. Additional identity providers.
 - Complete Arabic form and message translations, RTL coverage across all printed views, additional workforce languages.
-- Accounting-vendor connectors and live synchronization verification. A tenant-scoped, revocable v1 accounting export and Xero bank-statement CSV are available.
-- Advanced forecasting and full profitability accounting, WhatsApp and web-push automation.
+- Live Xero Custom Connection verification, vendor write-back workflows and additional accounting connectors. Xero supplier bills can be pulled into a review list.
+- Forecast validation against real operations and full profitability accounting, WhatsApp and web-push automation.
 - Live payment onboarding and end-to-end provider verification, live Stripe automatic collection verification and jurisdiction-specific tax automation, richer platform administration and feature entitlements, broader AI assistants and Saqrih integrations.
 - Production Neon deployment verification and load testing, hosting recovery drill, security review and commercial deployment.
 

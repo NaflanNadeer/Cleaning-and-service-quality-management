@@ -50,7 +50,7 @@ export function contractMetrics(contract: Entry, rows: Entry[], month: string, t
   }
   const unplannedVisits = ledger.filter(row => row.kind === 'work' && row.status === 'Completed' && row.data.visitType === 'Unplanned' && inTerm(row.data.date)).length
   return {
-    scheduled: work.length, onTime, costs: actual, cash, revenue, budget, contribution, margin, costBreakdown,
+    scheduled: work.length, onTime, coveredDays, costs: actual, cash, revenue, budget, contribution, margin, costBreakdown,
     materialsBudget, materialsCost: costBreakdown.get('Materials') ?? 0, overtimeMinutes, overtimeShifts, unplannedVisits,
   }
 }
