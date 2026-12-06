@@ -28,7 +28,7 @@ type Snapshot = {
   googleLinked?: boolean
   events: { action: string; entry: string; at: string }[]
   notifications: { id: string; message: string; created: string; read: number }[]
-  billing?: { checkout: boolean; invoices: { id: string; plan: string; amount: number; period: string; paid: string | null; tax: number }[] }
+  billing?: { checkout: boolean; automatic: boolean; invoices: { id: string; plan: string; amount: number; period: string; paid: string | null; tax: number; automaticStatus: string | null }[] }
   notificationSettings?: { enabled: boolean; email: boolean; quietStart: number; quietEnd: number }
   aiPolish?: boolean
   scopedSite?: string
@@ -220,9 +220,9 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           window.history.replaceState({}, '', '/')
         }
         const billingReturn = new URLSearchParams(window.location.search).get('billing')
-        if (billingReturn === 'submitted' || billingReturn === 'cancelled') {
+        if (billingReturn === 'submitted' || billingReturn === 'cancelled' || billingReturn === 'setup-submitted') {
           setPage('settings')
-          setNotice(billingReturn === 'submitted' ? 'Checkout submitted. Payment status updates after provider confirmation.' : 'Checkout cancelled.')
+          setNotice(billingReturn === 'setup-submitted' ? 'Stripe is confirming automatic payment setup.' : billingReturn === 'submitted' ? 'Checkout submitted. Payment status updates after provider confirmation.' : 'Checkout cancelled.')
         }
         const fragment = new URLSearchParams(window.location.hash.slice(1))
         for (const purpose of ['invite', 'reset']) {
@@ -822,11 +822,20 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           </div>
           {accountingKey?.account === user.id && <label>{t('Copy this key now. It is shown once.')}<input readOnly value={accountingKey.key} /></label>}
         </section>}
+        {current === 'settings' && user.role === 'owner' && billing && (billing.checkout || billing.automatic) && <section className="panel operator-form">
+          <h2>{t('Automatic subscription payments')}</h2>
+          <p>{t(billing.automatic ? 'Automatic payments are enabled for future invoices.' : 'Authorize Stripe to charge a saved card for future subscription invoices.')}</p>
+          {billing.automatic ? <button className="button secondary" disabled={busy} onClick={() =>
+            void run({ action: 'disable-automatic-payment' })
+          }>{t('Disable automatic payments')}</button> : <button className="button primary" disabled={busy} onClick={() =>
+            void run({ action: 'setup-automatic-payment' }, result => { window.location.assign(String(result.url)) }, '')
+          }>{t('Set up automatic payments')}</button>}
+        </section>}
         {current === 'settings' && billing && billing.invoices.length > 0 && <section className="panel table-panel">
           <div className="panel-heading"><div><h2>Invoices</h2><p>Payments are confirmed after the payment provider reports settlement.</p></div></div>
           <div className="table-scroll"><table><thead><tr><th>Billing month</th><th>Plan</th><th>Amount</th><th>Status</th><th /></tr></thead><tbody>
-          {billing.invoices.map(invoice => <tr key={invoice.id}><td>{invoice.period}</td><td>{invoice.plan}</td><td>{currency(invoice.amount / 100)}{invoice.tax > 0 && <small> · {t('Tax')} {currency(invoice.tax / 100)}</small>}</td><td>{invoice.paid ? 'Paid' : 'Unpaid'}</td>
-          <td>{billing.checkout && !invoice.paid && <button className="button primary" disabled={busy} onClick={() => void run({ action: 'start-checkout', id: invoice.id }, result => {
+          {billing.invoices.map(invoice => <tr key={invoice.id}><td>{invoice.period}</td><td>{invoice.plan}</td><td>{currency(invoice.amount / 100)}{invoice.tax > 0 && <small> · {t('Tax')} {currency(invoice.tax / 100)}</small>}</td><td>{t(invoice.paid ? 'Paid' : invoice.automaticStatus === 'pending' ? 'Awaiting Stripe' : 'Unpaid')}</td>
+          <td>{billing.checkout && !invoice.paid && invoice.automaticStatus !== 'pending' && <button className="button primary" disabled={busy} onClick={() => void run({ action: 'start-checkout', id: invoice.id }, result => {
             if (typeof result.url === 'string') window.location.assign(result.url)
           }, '')}>Pay invoice</button>}</td></tr>)}
           </tbody></table></div></section>}

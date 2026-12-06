@@ -70,14 +70,14 @@ after(async () => {
   if (database) await rm(database, { recursive: true, force: true })
 })
 
-function client() {
+function client(source) {
   let cookie = ''
   return {
     async send(payload, expected = 200) {
       const json = !(payload instanceof FormData)
       const response = await fetch(base + '/api/siteops', {
         method: 'POST',
-        headers: { origin: base, cookie, ...(json ? { 'content-type': 'application/json' } : {}) },
+        headers: { origin: base, cookie, ...(source ? { 'x-real-ip': source } : {}), ...(json ? { 'content-type': 'application/json' } : {}) },
         body: json ? JSON.stringify(payload) : payload,
       })
       const data = await response.json()
@@ -1072,9 +1072,46 @@ test('contract receipts and accounting exports are idempotent and isolated', asy
   const records = await (await getExport(key)).json()
   assert.equal(records.contractReceipts[0].amountMinor, 10000)
   assert.equal(records.contractCosts[0].category, 'Materials')
+  const xero = await fetch(base + '/api/integrations/v1/accounting?month=' + month + '&format=xero-bank', { headers: { Authorization: 'Bearer ' + key } })
+  const statement = await xero.text()
+  assert.ok(statement.startsWith('Date,Amount,Payee,Description,Reference'))
+  assert.ok(statement.includes(date + ',100.00,'))
+  assert.doesNotMatch(statement, /13\.20/)
+
   assert.equal((await (await getExport(other)).json()).contractCosts.length, 0)
   assert.equal((await getExport(key.slice(0, -1) + (key.endsWith('a') ? 'b' : 'a'))).status, 401)
   await owner.send({ action: 'rotate-accounting-key' })
   assert.equal((await getExport(key)).status, 401)
   assert.ok(!(await (await owner.get()).json()).entries.some(item => item.kind === 'accounting-key'))
+})
+
+
+test('automatic collection guards pending invoices and settles signed Stripe events once', async () => {
+  const owner = client('192.0.2.80')
+  const email = 'automatic-payment-owner@example.test'
+  await owner.send({ action: 'register', name: 'Automatic payment checks', email, password: 'synthetic-autopay-password' })
+  assert.deepEqual(await (await fetch(base + '/api/health')).json(), { status: 'ready' })
+  const { tenant } = await fixture('SELECT tenant FROM accounts WHERE email=?', email)
+  await fixture('INSERT INTO invoices(id,tenant,plan,amount_minor,period,issued) VALUES(?,?,?,?,?,?)', 'autopay-test-invoice', tenant, 'Starter', 14900, '2026-12', new Date().toISOString())
+  await fixture('INSERT INTO automatic_payment_attempts VALUES(?,?,?,?,?,NULL,?)',
+    'autopay-test-invoice', 'test-autopay-attempt', 'cus_Synthetic', 'pm_Synthetic', new Date().toISOString(), 'pending')
+  await owner.send({ action: 'start-checkout', id: 'autopay-test-invoice' }, 409)
+  const webhook = async (customer, amount) => {
+    const body = JSON.stringify({ type: 'payment_intent.succeeded', data: { object: {
+      id: 'pi_Synthetic', status: 'succeeded', currency: 'qar', customer, amount, amount_received: amount,
+      metadata: { siteops_invoice: 'autopay-test-invoice', siteops_auto_attempt: 'test-autopay-attempt' },
+    } } })
+    const time = Math.floor(Date.now() / 1000)
+    const digest = createHmac('sha256', 'synthetic-webhook-secret').update(time + '.' + body).digest('hex')
+    return fetch(base + '/api/payment-webhook', { method: 'POST', body, headers: { 'stripe-signature': 't=' + time + ',v1=' + digest } })
+  }
+  await webhook('cus_OtherAccount', 14900)
+  await webhook('cus_Synthetic', 15000)
+  assert.equal((await fixture('SELECT paid FROM invoices WHERE id=?', 'autopay-test-invoice')).paid, null)
+  assert.equal((await webhook('cus_Synthetic', 14900)).status, 200)
+  assert.equal((await webhook('cus_Synthetic', 14900)).status, 200)
+  const invoice = (await (await owner.get()).json()).billing.invoices.find(item => item.id === 'autopay-test-invoice')
+  assert.ok(invoice.paid)
+  assert.equal(invoice.automaticStatus, 'paid')
+  assert.equal(Number((await fixture("SELECT COUNT(*) AS count FROM audit WHERE entry=? AND action='invoice:autopay-collected'", invoice.id)).count), 1)
 })

@@ -13,6 +13,7 @@ export async function startCheckout(user: Actor, id: string) {
   const { invoice, checkout } = transaction(() => {
     const invoice = db.prepare('SELECT * FROM invoices WHERE tenant=? AND id=? AND paid IS NULL').get(user.tenant, id) as Invoice | undefined
     requireThat(invoice, 'Unpaid invoice unavailable.', 404)
+    requireThat(!db.prepare("SELECT 1 FROM automatic_payment_attempts WHERE invoice=? AND status='pending'").get(id), 'Automatic payment is awaiting provider confirmation.', 409)
     const now = Math.floor(Date.now() / 1000)
     const existing = db.prepare('SELECT * FROM checkout_attempts WHERE invoice=? AND closed=0').get(id) as Checkout | undefined
     if (existing) {

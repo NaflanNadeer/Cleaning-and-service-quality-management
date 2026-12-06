@@ -62,6 +62,7 @@ export async function POST(request: NextRequest) {
         requireThat(typeof body.id === 'string' && typeof body.reference === 'string' && body.reference.trim() && body.reference.length <= 120, 'Enter the payment reference.')
         const invoice = db.prepare('SELECT tenant FROM invoices WHERE id=? AND paid IS NULL').get(body.id) as { tenant: string } | undefined
         requireThat(invoice, 'Unpaid invoice unavailable.', 404)
+        requireThat(!db.prepare("SELECT 1 FROM automatic_payment_attempts WHERE invoice=? AND status='pending'").get(body.id), 'Automatic payment is awaiting provider confirmation.', 409)
         requireThat(!db.prepare('SELECT 1 FROM checkout_attempts WHERE invoice=? AND closed=0').get(body.id), 'A provider checkout is active for this invoice.', 409)
         db.prepare('UPDATE invoices SET paid=?,reference=? WHERE id=?').run(new Date().toISOString(), body.reference.trim(), body.id)
         audit(invoice.tenant, user.id, 'invoice:payment-recorded', body.id)

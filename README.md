@@ -78,6 +78,13 @@ Workspace owners can create, rotate, and revoke a read-only accounting bearer ke
 
 Platform operators can enable recurring billing for a workspace. The worker or cron issues one invoice per Qatar calendar month after the trial ends. Existing monthly invoices remain authoritative. Collection uses the existing checkout or manual reconciliation workflow.
 
+Owners can authorize Stripe automatic payments in billing settings. Configure Stripe webhooks for `checkout.session.completed`, `checkout.session.expired`, `payment_intent.succeeded`, `payment_intent.payment_failed`, and `payment_intent.canceled`. An owner’s authorization applies to future subscription invoices. A pending Stripe attempt blocks alternative payment for the same invoice until reconciliation. If a request timed out and Stripe has not supplied an intent ID, verify the charge in Stripe before intervention.
+
+For a Xero QAR bank-statement import, request the same accounting endpoint with `format=xero-bank`. The CSV contains actual contract receipts, recorded supplier payments, and supplier refunds. Import only entries that are absent from the bank feed.
+
+Run `SITEOPS_PUBLIC_URL=https://your-site.example npm run check:readiness` to verify the app route, database health, and unauthenticated cron and webhook rejection. Add `-- --providers` to check Stripe account connectivity and Google discovery without making a payment. Run interactive Google consent, Stripe setup, and test-mode collection checks separately.
+
+
 The Arabic toggle covers sign-in, workspace navigation, dashboards, selected report screens, the offline field workspace, and the platform billing console. Checklist templates support checkbox, text, numeric, choice and required photo fields. Weighted inspection templates can require a different manager to reinspect failed work before a correction is verified.
 
 ### Field work offline

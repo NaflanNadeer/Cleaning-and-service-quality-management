@@ -10,7 +10,7 @@
 | Quality and customers | Weighted inspection templates with critical failure override, independent reinspection, corrective actions, customer requests, elapsed or Qatar working-hours response and correction deadlines with seasonal hours and date closures, approved SLA exceptions and configurable site supervisor, management and owner escalation, contract quality targets, published location reports with aggregate SLA results and tenant-branded PDF downloads |
 | Resources | Inventory adjustments, atomic stock transfers, multi-line supplier purchase orders, partial stock receipts, unbilled stock returns, billed returns with supplier credit notes, and receipt-matched supplier invoices with external payment reconciliation, equipment maintenance history, versioned safety documents with independent approval and private PDFs, incident tracking, bulk training assignment, assessments and recurring certification assignments |
 | Reporting | Dashboard, scoped date-range CSV exports for service delivery, attendance, inspection quality, corrective actions, complaint resolution, SLA compliance, maintenance, inventory consumption and safety incidents, browser-printable report, downloadable renewal and monthly contract contribution and margin reports with prorated budgets, cost categories and separately recorded customer cash receipts and site-level on-time completion |
-| SaaS operations | Trial and plan quotas, MFA-gated console for plan changes, operator-enrolled recurring monthly invoice generation, optional Stripe-hosted invoice payments and external-payment reconciliation, scoped in-app notifications and optional opt-in SMTP delivery with quiet hours, audit events, SQLite backup and restore validation, Dockerfile |
+| SaaS operations | Trial and plan quotas, MFA-gated console for plan changes, operator-enrolled recurring monthly invoice generation, optional Stripe-hosted invoice payments and owner-authorized automatic collection and external-payment reconciliation, scoped in-app notifications and optional opt-in SMTP delivery with quiet hours, audit events, SQLite backup and restore validation, Dockerfile |
 | Intelligence | Tenant-scoped operational analysis using database counts, optional OpenAI draft summaries using aggregate counts only, and per-workspace usage limits |
 | Qatar | Operational dates use Asia/Qatar, money is entered and displayed in QAR, address fields include zone, street and building, and Arabic with RTL is available for the dashboard, navigation, catalogue form labels and selected screens |
 
@@ -32,9 +32,9 @@ The current implementation uses Next.js and TypeScript with SQLite for local or 
 
 - Live Google OAuth consent and callback verification with configured credentials. Additional identity providers.
 - Complete Arabic form and message translations, RTL coverage across all printed views, additional workforce languages.
-- Accounting-vendor connectors and live synchronization verification. A tenant-scoped, revocable v1 accounting export is available.
+- Accounting-vendor connectors and live synchronization verification. A tenant-scoped, revocable v1 accounting export and Xero bank-statement CSV are available.
 - Advanced forecasting and full profitability accounting, WhatsApp and web-push automation.
-- Live payment onboarding and end-to-end provider verification, automatic collection and jurisdiction-specific tax automation, richer platform administration and feature entitlements, broader AI assistants and Saqrih integrations.
+- Live payment onboarding and end-to-end provider verification, live Stripe automatic collection verification and jurisdiction-specific tax automation, richer platform administration and feature entitlements, broader AI assistants and Saqrih integrations.
 - Production Neon deployment verification and load testing, hosting recovery drill, security review and commercial deployment.
 
 A deployed Neon database can use the SQLite import command when migrating an existing workspace. See [Vercel deployment](VERCEL.md) for connection variables and setup verification.

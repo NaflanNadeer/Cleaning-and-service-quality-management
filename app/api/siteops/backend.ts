@@ -1,3 +1,4 @@
+import { automaticPaymentSetting, disableAutomaticPayment, startAutomaticPaymentSetup } from '../../../lib/automatic-payments'
 import { googleConfig, googleIdentity, googleStart, googleState, validateGoogleState } from '../../../lib/google-signin'
 import { availableOperationalReports, isOperationalReport, operationalReportRows } from '../../../lib/operational-reports'
 import { notify } from '../../../lib/notifications'
@@ -283,7 +284,7 @@ export async function GET(req: NextRequest) {
       accountingIntegration: user.role === 'owner' ? all.some(row => row.kind === 'accounting-key' && row.status === 'Active') : undefined,
       operationalReports, permissions: customRole ? permissions : undefined,
       accounts, events, scopedSite, notificationSettings: user.demo ? undefined : deliverySettings(user.id), aiPolish: isManager(user) && !!process.env.SITEOPS_OPENAI_KEY && !user.demo,
-      billing: (user.role === 'owner' || workspaceRole(user) === 'finance-officer') && !user.demo ? { checkout: user.role === 'owner' && checkoutEnabled(), invoices: db.prepare('SELECT i.id,i.plan,i.amount_minor AS amount,i.period,i.paid,i.reference,COALESCE(x.tax_minor,0) AS tax FROM invoices i LEFT JOIN invoice_tax x ON x.invoice=i.id WHERE i.tenant=? ORDER BY i.period DESC LIMIT 100').all(user.tenant) } : undefined, notifications: customRole ? [] : db.prepare('SELECT event_key AS id,message,created,read FROM notifications WHERE account=? ORDER BY created DESC LIMIT 40').all(user.id), subscription: isManager(user) ? subscription(user.tenant, user.demo) : undefined,
+      billing: (user.role === 'owner' || workspaceRole(user) === 'finance-officer') && !user.demo ? { checkout: user.role === 'owner' && checkoutEnabled(), automatic: user.role === 'owner' && !!automaticPaymentSetting(user.tenant)?.method, invoices: db.prepare('SELECT i.id,i.plan,i.amount_minor AS amount,i.period,i.paid,i.reference,COALESCE(x.tax_minor,0) AS tax,a.status AS "automaticStatus" FROM invoices i LEFT JOIN invoice_tax x ON x.invoice=i.id LEFT JOIN automatic_payment_attempts a ON a.invoice=i.id WHERE i.tenant=? ORDER BY i.period DESC LIMIT 100').all(user.tenant) } : undefined, notifications: customRole ? [] : db.prepare('SELECT event_key AS id,message,created,read FROM notifications WHERE account=? ORDER BY created DESC LIMIT 40').all(user.id), subscription: isManager(user) ? subscription(user.tenant, user.demo) : undefined,
     })
   } catch (error) { return errorResponse(error) }
 }
@@ -557,6 +558,7 @@ export async function POST(req: NextRequest) {
       })
     }
     if (action === 'insight') return json({ insight: await insight(requestUser, body.mode, body.polish === true) })
+    if (action === 'setup-automatic-payment') return json({ url: await startAutomaticPaymentSetup(requestUser) })
     if (action === 'start-checkout') return json({ url: await startCheckout(requestUser, id) })
     const result = transaction(() => {
       const user = getActor(req)
@@ -590,6 +592,7 @@ export async function POST(req: NextRequest) {
         case 'assess-training': assessTraining(user, id, body); break
         case 'stock': adjustStock(user, id, body.amount, body.reason, body.movement); break
         case 'qr': rotateQr(user, id); break
+        case 'disable-automatic-payment': disableAutomaticPayment(user); break
         case 'unlink-google':
           requireThat(!user.demo, 'Permission denied.', 403)
           db.prepare('DELETE FROM google_identities WHERE account=?').run(identityFor(user.id))

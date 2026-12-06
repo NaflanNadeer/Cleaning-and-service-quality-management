@@ -14,6 +14,8 @@ export async function GET(request: Request) {
   const { runScheduledWork } = await import('../../../lib/scheduled-work')
   const { deliverNotifications } = await import('../../../lib/notification-email')
   runScheduledWork()
+  const { runAutomaticPayments } = await import('../../../lib/automatic-payments')
+  await runAutomaticPayments()
   await deliverNotifications()
   return Response.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } })
 }

@@ -1,0 +1,65 @@
+const site = process.env.SITEOPS_PUBLIC_URL
+const includeProviders = process.argv.includes('--providers')
+
+async function check(label: string, verify: () => Promise<boolean>) {
+  try {
+    if (await verify()) {
+      console.log(label + ' passed')
+      return
+    }
+  } catch {
+    // Provider responses may contain credentials and account data.
+  }
+  console.error(label + ' failed')
+  process.exitCode = 1
+}
+
+async function readiness() {
+  if (!site) {
+    console.error('Set SITEOPS_PUBLIC_URL to the environment being checked.')
+    process.exitCode = 1
+    return
+  }
+  const origin = new URL(site)
+  const local = ['localhost', '127.0.0.1'].includes(origin.hostname)
+  if ((!local && origin.protocol !== 'https:') || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) {
+    console.error('SITEOPS_PUBLIC_URL must be an HTTPS origin or a local test origin.')
+    process.exitCode = 1
+    return
+  }
+  const request = (path: string) => fetch(new URL(path, origin), { signal: AbortSignal.timeout(8000), redirect: 'error' })
+  await Promise.all([
+    check('Application route', async () => {
+      const response = await request('/')
+      return response.ok && (await response.text()).includes('SiteOps')
+    }),
+    check('Database readiness', async () => {
+      const response = await request('/api/health')
+      return response.ok && (await response.json()).status === 'ready'
+    }),
+    check('Cron authentication', async () => (await request('/api/cron')).status === 401),
+    check('Stripe webhook authentication', async () => {
+      const response = await fetch(new URL('/api/payment-webhook', origin), { method: 'POST', body: '{}', signal: AbortSignal.timeout(8000), redirect: 'error' })
+      return response.status === 400
+    }),
+  ])
+  if (includeProviders) {
+    await check('Stripe account connectivity', async () => {
+      if (!process.env.STRIPE_SECRET_KEY) return false
+      const response = await fetch('https://api.stripe.com/v1/account', {
+        headers: { Authorization: 'Bearer ' + process.env.STRIPE_SECRET_KEY }, signal: AbortSignal.timeout(8000), redirect: 'error',
+      })
+      return response.ok
+    })
+    await check('Google sign-in configuration and discovery', async () => {
+      const response = await request('/api/siteops?capabilities')
+      if (!response.ok || !(await response.json()).googleSignIn) return false
+      const discovery = await fetch('https://accounts.google.com/.well-known/openid-configuration', { signal: AbortSignal.timeout(8000), redirect: 'error' })
+      return discovery.ok && (await discovery.json()).issuer === 'https://accounts.google.com'
+    })
+  }
+}
+void readiness().catch(() => {
+  console.error('Readiness check failed.')
+  process.exitCode = 1
+})

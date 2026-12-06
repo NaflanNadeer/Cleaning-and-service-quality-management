@@ -1,3 +1,4 @@
+import { runAutomaticPayments } from '../lib/automatic-payments'
 import { deliverNotifications } from '../lib/notification-email'
 import { db } from '../lib/db'
 import { runScheduledWork } from '../lib/scheduled-work'
@@ -5,7 +6,7 @@ import { runScheduledWork } from '../lib/scheduled-work'
 let delivery: Promise<void> | undefined
 function run() {
   runScheduledWork()
-  delivery ??= deliverNotifications().catch(() => console.error('Notification delivery batch failed.')).finally(() => { delivery = undefined })
+  delivery ??= runAutomaticPayments().then(deliverNotifications).catch(() => console.error('Notification delivery batch failed.')).finally(() => { delivery = undefined })
 }
 run()
 const clock = setInterval(run, 60_000)

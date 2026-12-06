@@ -1,3 +1,4 @@
+import { reconcileAutomaticPayment } from '../../../lib/automatic-payments'
 import { verifyWebhook, reconcileCheckout } from '../../../lib/checkout'
 
 export async function POST(request: Request) {
@@ -22,5 +23,6 @@ export async function POST(request: Request) {
   try { event = JSON.parse(raw) } catch { return new Response(null, { status: 400 }) }
   if (!event || typeof event.type !== 'string') return new Response(null, { status: 400 })
   reconcileCheckout(event)
+  await reconcileAutomaticPayment(event)
   return Response.json({ received: true })
 }

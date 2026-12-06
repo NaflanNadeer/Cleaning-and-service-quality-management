@@ -1,6 +1,19 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  'Automatic subscription payments': 'الدفع التلقائي للاشتراك',
+  'Automatic payments are enabled for future invoices.': 'الدفع التلقائي مفعّل للفواتير المستقبلية.',
+  'Authorize Stripe to charge a saved card for future subscription invoices.': 'فوّض Stripe بخصم قيمة فواتير الاشتراك المستقبلية من بطاقة محفوظة.',
+  'Disable automatic payments': 'إيقاف الدفع التلقائي',
+  'Set up automatic payments': 'إعداد الدفع التلقائي',
+  'Awaiting Stripe': 'بانتظار تأكيد Stripe',
+  'Stripe is confirming automatic payment setup.': 'يتحقق Stripe من إعداد الدفع التلقائي.',
+  'Automatic payment is awaiting provider confirmation.': 'الدفع التلقائي بانتظار تأكيد مزوّد الدفع.',
+  'Only workspace owners can set up automatic payments.': 'يمكن لمالكي مساحة العمل فقط إعداد الدفع التلقائي.',
+  'Only workspace owners can disable automatic payments.': 'يمكن لمالكي مساحة العمل فقط إيقاف الدفع التلقائي.',
+  'Stripe could not create the billing customer.': 'تعذّر على Stripe إنشاء حساب عميل الفوترة.',
+  'Stripe could not open automatic payment setup.': 'تعذّر على Stripe فتح إعداد الدفع التلقائي.',
+  'This setup was replaced. Open billing settings and try again.': 'تم استبدال هذا الإعداد. افتح إعدادات الفوترة وجرّب مجددًا.',
   'Invoice tax': 'ضريبة الفاتورة',
   'Tax rate (%)': 'معدل الضريبة (%)',
   'Save tax rate': 'حفظ معدل الضريبة',

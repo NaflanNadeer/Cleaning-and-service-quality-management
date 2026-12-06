@@ -54,6 +54,15 @@ const schema = `
   CREATE TABLE IF NOT EXISTS recurring_billing(
     tenant TEXT PRIMARY KEY REFERENCES tenants(id), enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
   );
+  CREATE TABLE IF NOT EXISTS automatic_payment_settings(
+    tenant TEXT PRIMARY KEY REFERENCES tenants(id), setup TEXT NOT NULL, customer TEXT,
+    method TEXT, enabled_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS automatic_payment_attempts(
+    invoice TEXT PRIMARY KEY REFERENCES invoices(id), id TEXT NOT NULL UNIQUE,
+    customer TEXT NOT NULL, method TEXT NOT NULL, started TEXT NOT NULL,
+    provider TEXT, status TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS checkout_attempts(
     id TEXT PRIMARY KEY, invoice TEXT NOT NULL REFERENCES invoices(id), expires INTEGER NOT NULL,
     url TEXT, provider TEXT, closed INTEGER NOT NULL DEFAULT 0
