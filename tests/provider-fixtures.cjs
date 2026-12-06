@@ -3,6 +3,38 @@ const xeroDrafts = new Map()
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url)
   const headers = new Headers(init?.headers)
+  if (url.origin === 'https://oauth2.googleapis.com') {
+    const form = new URLSearchParams(init?.body)
+    const challenge = require('node:crypto').createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url')
+    if (form.get('code') !== 'synthetic-' + challenge || form.get('client_secret') !== 'synthetic-google-secret') return new Response(null, { status: 401 })
+    return Response.json({ access_token: 'synthetic-google-access' })
+  }
+  if (url.origin === 'https://openidconnect.googleapis.com') {
+    return headers.get('authorization') === 'Bearer synthetic-google-access'
+      ? Response.json({ sub: 'synthetic-google-subject', email: 'google-linked@example.test', email_verified: true })
+      : new Response(null, { status: 401 })
+  }
+  if (url.origin === 'https://api.stripe.com') {
+    if (headers.get('authorization') !== 'Bearer synthetic-provider-key') return new Response(null, { status: 401 })
+    const form = new URLSearchParams(init?.body)
+    if (url.pathname === '/v1/customers' && headers.get('idempotency-key')) return Response.json({ id: 'cus_TestSetup' })
+    if (url.pathname === '/v1/checkout/sessions' && form.get('mode') === 'setup' && form.get('customer') === 'cus_TestSetup') {
+      return Response.json({ url: 'https://checkout.stripe.com/c/pay/synthetic-setup' })
+    }
+    if (url.pathname === '/v1/setup_intents/seti_TestSetup') {
+      return Response.json({ status: 'succeeded', customer: 'cus_TestSetup', payment_method: 'pm_TestSetup' })
+    }
+    if (url.pathname === '/v1/payment_intents' && form.get('off_session') === 'true' && form.get('confirm') === 'true' &&
+        form.get('customer') === 'cus_TestSetup' && form.get('payment_method') === 'pm_TestSetup' &&
+        headers.get('idempotency-key') === 'siteops-autopay-' + form.get('metadata[siteops_auto_attempt]')) {
+      return Response.json({
+        id: 'pi_TestSetup', customer: 'cus_TestSetup', currency: form.get('currency'), status: 'succeeded',
+        amount: Number(form.get('amount')), amount_received: Number(form.get('amount')),
+        metadata: { siteops_invoice: form.get('metadata[siteops_invoice]'), siteops_auto_attempt: form.get('metadata[siteops_auto_attempt]') },
+      })
+    }
+    return new Response(null, { status: 400 })
+  }
   if (url.origin === 'https://identity.xero.com') {
     const credentials = Buffer.from('synthetic-xero-client:synthetic-xero-secret').toString('base64')
     return headers.get('authorization') === 'Basic ' + credentials

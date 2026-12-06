@@ -28,6 +28,11 @@ Platform operators can set a per-workspace percentage tax for new subscription i
 
 The current implementation uses Next.js and TypeScript with SQLite for local or persistent-host use and PostgreSQL for Vercel and Neon. It uses tenant-filtered SQL for records and resolves linked IDs under the applicable tenant and user scope. Business records are stored as typed-by-module JSON payloads with relational tenant membership, attachment and occurrence constraints. The M0 documents describe the target design.
 
+## Local release verification
+
+- Synthetic provider tests exercise Google account linking, SiteOps MFA and one-time challenge consumption, alongside Stripe card consent, signed setup confirmation, and single collection of an eligible invoice.
+- The SQLite backup passed an isolated restore and integrity checks. A local PostgreSQL dump restored one demo workspace and 49 records into a separate database.
+
 ## Remaining full-product scope
 
 - Live Google OAuth consent and callback verification with configured credentials. Additional identity providers.
@@ -35,6 +40,6 @@ The current implementation uses Next.js and TypeScript with SQLite for local or 
 - Live Xero Custom Connection verification, additional accounting connectors. Xero supplier bills can be pulled into a review list, and eligible SiteOps supplier invoices can be exported as drafts.
 - Forecast validation against real operations and full profitability accounting, WhatsApp and web-push automation.
 - Live payment onboarding and end-to-end provider verification, live Stripe automatic collection verification and jurisdiction-specific tax automation, richer platform administration and feature entitlements, broader AI assistants and Saqrih integrations.
-- Production Neon deployment verification and load testing, hosting recovery drill, security review and commercial deployment.
+- Production Neon deployment verification and load testing, production hosting recovery drill, security review and commercial deployment.
 
 A deployed Neon database can use the SQLite import command when migrating an existing workspace. See [Vercel deployment](VERCEL.md) for connection variables and setup verification.

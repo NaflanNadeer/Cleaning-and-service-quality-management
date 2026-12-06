@@ -1228,3 +1228,76 @@ test('contract forecast prorates active revenue and estimates costs from complet
   assert.equal(first.costs, 15000)
   assert.equal(second.coveredDays, 0)
 })
+
+
+test('linked Google accounts retain SiteOps MFA and consume the challenge once', async () => {
+  const email = 'google-linked@example.test'
+  const password = 'synthetic-google-account-password'
+  const post = (payload, cookie = '') => fetch(base + '/api/siteops', {
+    method: 'POST', headers: { origin: base, cookie, 'x-real-ip': '192.0.2.90', 'content-type': 'application/json' }, body: JSON.stringify(payload),
+  })
+  const session = await post({ action: 'register', name: 'Google sign-in workspace', email, password })
+  assert.equal(session.status, 200)
+  const ownerCookie = session.headers.getSetCookie()[0].split(';')[0]
+  const { user } = await (await fetch(base + '/api/siteops', { headers: { cookie: ownerCookie } })).json()
+  const completeFlow = async (action, cookie, fields = {}) => {
+    const started = await post({ action, ...fields }, cookie)
+    assert.equal(started.status, 200)
+    const url = new URL((await started.json()).url)
+    const callback = new URL(url.searchParams.get('redirect_uri'))
+    callback.searchParams.set('state', url.searchParams.get('state'))
+    callback.searchParams.set('code', 'synthetic-' + url.searchParams.get('code_challenge'))
+    const state = started.headers.getSetCookie()[0].split(';')[0]
+    return fetch(callback, { redirect: 'manual', headers: { cookie: [cookie, state].filter(Boolean).join('; ') } })
+  }
+  const linked = await completeFlow('link-google', ownerCookie, { password, expectedWorkspace: user.id })
+  assert.equal(linked.headers.get('location'), base + '/?external=linked')
+  const secret = 'JBSWY3DPEHPK3PXP'
+  await fixture('INSERT INTO second_factors VALUES(?,?,1,-1) RETURNING account', user.id, secret)
+  const challenge = await completeFlow('google-login', '')
+  assert.equal(challenge.headers.get('location'), base + '/?external=verify')
+  const cookies = challenge.headers.getSetCookie()
+  assert.equal(cookies.some(cookie => cookie.startsWith('siteops_session=')), false)
+  const proof = cookies.find(cookie => cookie.startsWith('siteops_google_login=')).split(';')[0]
+  assert.equal((await post({ action: 'finish-google-login', code: 'invalid' }, proof)).status, 401)
+  const signedIn = await post({ action: 'finish-google-login', code: authenticatorCode(secret) }, proof)
+  assert.equal(signedIn.status, 200)
+  const newSession = signedIn.headers.getSetCookie().find(cookie => cookie.startsWith('siteops_session=')).split(';')[0]
+  const view = await (await fetch(base + '/api/siteops', { headers: { cookie: newSession } })).json()
+  assert.equal(view.user.id, user.id)
+  assert.equal((await post({ action: 'finish-google-login', code: authenticatorCode(secret) }, proof)).status, 401)
+})
+
+test('Stripe setup consent enables future invoices and cron collects an eligible invoice once', async () => {
+  const owner = client('192.0.2.91')
+  const email = 'stripe-setup@example.test'
+  await owner.send({ action: 'register', name: 'Automatic collection workspace', email, password: 'synthetic-stripe-setup-password' })
+  const { tenant } = await fixture('SELECT tenant FROM accounts WHERE email=?', email)
+  assert.equal((await owner.send({ action: 'setup-automatic-payment' })).url, 'https://checkout.stripe.com/c/pay/synthetic-setup')
+  const setting = await fixture('SELECT setup FROM automatic_payment_settings WHERE tenant=?', tenant)
+  const body = JSON.stringify({ type: 'checkout.session.completed', data: { object: {
+    mode: 'setup', customer: 'cus_TestSetup', setup_intent: 'seti_TestSetup',
+    metadata: { siteops_workspace: tenant, siteops_autopay_setup: setting.setup },
+  } } })
+  const timestamp = Math.floor(Date.now() / 1000)
+  const digest = createHmac('sha256', 'synthetic-webhook-secret').update(timestamp + '.' + body).digest('hex')
+  const webhook = () => fetch(base + '/api/payment-webhook', { method: 'POST', body, headers: { 'stripe-signature': 't=' + timestamp + ',v1=' + digest } })
+  assert.equal((await webhook()).status, 200)
+  const active = await fixture('SELECT method,enabled_at FROM automatic_payment_settings WHERE tenant=?', tenant)
+  assert.equal(active.method, 'pm_TestSetup')
+  for (const [invoice, period, offset] of [['earlier-invoice', '2026-10', -1], ['eligible-invoice', '2026-11', 1]]) {
+    await fixture('INSERT INTO invoices(id,tenant,plan,amount_minor,period,issued) VALUES(?,?,?,?,?,?)',
+      invoice, tenant, 'Starter', 14900, period, new Date(Date.parse(active.enabled_at) + offset).toISOString())
+  }
+  if (process.env.SITEOPS_TEST_POSTGRES_URL) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      assert.equal((await fetch(base + '/api/cron', { headers: { Authorization: 'Bearer test-cron-secret' } })).status, 200)
+    }
+    assert.equal((await fixture("SELECT reference FROM invoices WHERE id='eligible-invoice'")).reference, 'pi_TestSetup')
+    assert.equal((await fixture("SELECT reference FROM invoices WHERE id='earlier-invoice'")).reference, null)
+    assert.equal(Number((await fixture("SELECT COUNT(*) AS count FROM audit WHERE entry='eligible-invoice' AND action='invoice:autopay-collected'")).count), 1)
+  }
+  await owner.send({ action: 'disable-automatic-payment' })
+  assert.equal((await webhook()).status, 200)
+  assert.equal((await fixture('SELECT method FROM automatic_payment_settings WHERE tenant=?', tenant)).method, null)
+})
