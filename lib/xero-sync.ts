@@ -1,7 +1,10 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import type { Actor } from './auth'
-import { add, audit, entries, transaction, update } from './db'
-import { requireThat } from './operations'
+import { add, audit, entries, entry, transaction, update } from './db'
+import { accessible, requireThat } from './operations'
+import { minorUnits } from './contract-metrics'
+import type { Entry } from './catalog'
+import type { InvoiceLine } from './purchasing'
 import { nextReportingMonth } from './contract-forecast'
 
 type Credentials = { clientId: string; clientSecret: string }
@@ -27,7 +30,7 @@ export function configureXero(user: Actor, input: Record<string, unknown>) {
   const encrypted = Buffer.concat([cipher.update(JSON.stringify({ clientId, clientSecret })), cipher.final()])
   disconnectXero(user, false)
   const id = add(user.tenant, 'xero-connection', 'Xero connection', 'Active', {
-    nonce: nonce.toString('hex'), tag: cipher.getAuthTag().toString('hex'), encrypted: encrypted.toString('hex'),
+    nonce: nonce.toString('hex'), tag: cipher.getAuthTag().toString('hex'), encrypted: encrypted.toString('hex'), writeDrafts: input.writeDrafts === 'on' ? 'true' : 'false',
   })
   audit(user.tenant, user.id, 'integration:xero-connected', id)
 }
@@ -58,6 +61,22 @@ export function parseXeroBills(response: unknown): XeroInvoice[] {
   })
 }
 
+async function xeroToken(connection: Entry, key: Buffer, tenant: string, write = false) {
+  const cipher = createDecipheriv('aes-256-gcm', key, Buffer.from(connection.data.nonce, 'hex'))
+  cipher.setAAD(Buffer.from(tenant))
+  cipher.setAuthTag(Buffer.from(connection.data.tag, 'hex'))
+  const credentials: Credentials = JSON.parse(Buffer.concat([cipher.update(Buffer.from(connection.data.encrypted, 'hex')), cipher.final()]).toString())
+  const token = await fetch('https://identity.xero.com/connect/token', {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
+    headers: { Authorization: 'Basic ' + Buffer.from(credentials.clientId + ':' + credentials.clientSecret).toString('base64') },
+    body: new URLSearchParams({ grant_type: 'client_credentials', scope: write ? 'accounting.transactions' : 'accounting.transactions.read' }),
+  })
+  if (!token.ok) throw new Error('Xero token exchange failed.')
+  const response = await token.json() as { access_token?: string }
+  if (typeof response.access_token !== 'string' || !response.access_token) throw new Error('Xero access token unavailable.')
+  return response.access_token
+}
+
 export async function syncXeroBills(user: Actor, month: unknown, page: unknown) {
   requireThat(user.role === 'owner' && !user.demo, 'Permission denied.', 403)
   requireThat(typeof month === 'string' && month >= '0001-01' && month < '9999-12' && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) &&
@@ -67,25 +86,14 @@ export async function syncXeroBills(user: Actor, month: unknown, page: unknown) 
   requireThat(connection && key, 'Connect Xero before syncing.', 409)
   let payload: unknown
   try {
-    const cipher = createDecipheriv('aes-256-gcm', key, Buffer.from(connection.data.nonce, 'hex'))
-    cipher.setAAD(Buffer.from(user.tenant))
-    cipher.setAuthTag(Buffer.from(connection.data.tag, 'hex'))
-    const credentials: Credentials = JSON.parse(Buffer.concat([cipher.update(Buffer.from(connection.data.encrypted, 'hex')), cipher.final()]).toString())
-    const token = await fetch('https://identity.xero.com/connect/token', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
-      headers: { Authorization: 'Basic ' + Buffer.from(credentials.clientId + ':' + credentials.clientSecret).toString('base64') },
-      body: new URLSearchParams({ grant_type: 'client_credentials', scope: 'accounting.transactions.read' }),
-    })
-    if (!token.ok) throw new Error('Xero token exchange failed.')
-    const response = await token.json() as { access_token?: string }
-    if (typeof response.access_token !== 'string' || !response.access_token) throw new Error('Xero access token unavailable.')
+    const accessToken = await xeroToken(connection, key, user.tenant)
     const asXeroDate = (period: string) => 'DateTime(' + period.split('-').map(Number).join(',') + ',1)'
     const endpoint = new URL('https://api.xero.com/api.xro/2.0/Invoices')
     endpoint.search = new URLSearchParams({
       where: 'Type=="ACCPAY"&&Date>=' + asXeroDate(month) + '&&Date<' + asXeroDate(nextReportingMonth(month)),
       order: 'Date ASC, InvoiceID ASC', page: String(page), pageSize: '100',
     }).toString()
-    const bills = await fetch(endpoint, { headers: { Authorization: 'Bearer ' + response.access_token, Accept: 'application/json' },
+    const bills = await fetch(endpoint, { headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
       redirect: 'error', signal: AbortSignal.timeout(8000), cache: 'no-store' })
     if (!bills.ok) throw new Error('Xero invoice request failed.')
     payload = await bills.json()
@@ -109,5 +117,121 @@ export async function syncXeroBills(user: Actor, month: unknown, page: unknown) 
     audit(user.tenant, user.id, 'integration:xero-bills-synced', connection.id)
     const count = (payload as { Invoices: unknown[] }).Invoices.length
     return { count: bills.length, nextPage: count >= 100 ? page + 1 : null }
+  })
+}
+
+
+export async function sendXeroDraftBill(user: Actor, id: string, input: Record<string, unknown>) {
+  requireThat(user.role === 'owner' && !user.demo, 'Permission denied.', 403)
+  const connection = xeroConnection(user.tenant)
+  const key = encryptionKey()
+  requireThat(connection && connection.data.writeDrafts === 'true' && key, 'Enable Xero draft export before sending bills.', 409)
+  const { contact, account } = input
+  requireThat(typeof contact === 'string' && uuid.test(contact) && typeof account === 'string' &&
+    /^[A-Za-z0-9_-]{1,20}$/.test(account), 'Enter a Xero contact ID and account code.')
+
+  const existingExport = () => entries(user.tenant).find(row => row.kind === 'xero-bill-exports' && row.data.invoice === id &&
+    (row.status === 'Sent' || row.status === 'Pending'))
+  const previous = existingExport()
+  if (previous?.status === 'Sent') return { externalId: previous.data.externalId }
+  requireThat(!previous, 'This bill is awaiting Xero confirmation. Check Xero before sending it again.', 409)
+  let accessToken: string
+  try { accessToken = await xeroToken(connection, key, user.tenant, true) }
+  catch { requireThat(false, 'Xero could not authorize draft export.', 502) }
+
+  const reserved = transaction(() => {
+    requireThat(xeroConnection(user.tenant)?.id === connection.id, 'The Xero connection changed during sync.', 409)
+    const raced = existingExport()
+    if (raced?.status === 'Sent') return { externalId: raced.data.externalId }
+    requireThat(!raced, 'This bill is awaiting Xero confirmation. Check Xero before sending it again.', 409)
+    const invoice = accessible(user, id)
+    requireThat(invoice.kind === 'supplier-invoices' && invoice.status === 'Matched' &&
+      !entries(user.tenant).some(row => row.kind === 'purchase-returns' && row.data.invoice === id),
+      'Only unpaid, uncredited supplier invoices can be exported.')
+    const lines = (JSON.parse(invoice.data.lines) as InvoiceLine[]).map(line => ({
+      Description: entry(user.tenant, line.item)?.title ?? 'Supply',
+      Quantity: line.quantity, UnitAmount: minorUnits(line.unitCost) / 100, AccountCode: account, TaxType: 'NONE',
+    }))
+    const marker = add(user.tenant, 'xero-bill-exports', 'Xero draft export', 'Pending', {
+      invoice: id, connection: connection.id, contact, account,
+    })
+    const bill = {
+      Type: 'ACCPAY', Status: 'DRAFT', Contact: { ContactID: contact }, CurrencyCode: 'QAR',
+      Date: invoice.data.date, InvoiceNumber: invoice.title, LineAmountTypes: 'NoTax', LineItems: lines,
+    }
+    return { marker, bill, total: Number(invoice.data.amountMinor) }
+  })
+  if (!reserved.marker) return { externalId: reserved.externalId }
+  const marker = reserved.marker
+  const finish = (status: string, externalId?: string) => transaction(() => {
+    const record = entry(user.tenant, marker)!
+    update(user.tenant, { ...record, status, data: { ...record.data, ...(externalId ? { externalId } : {}) } })
+    audit(user.tenant, user.id, 'integration:xero-bill-' + status.toLowerCase(), id)
+  })
+  let response: Response
+  try {
+    response = await fetch('https://api.xero.com/api.xro/2.0/Invoices?summarizeErrors=false', {
+      method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(8000),
+      headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json',
+        'Content-Type': 'application/json', 'Idempotency-Key': 'siteops-bill-' + marker },
+      body: JSON.stringify({ Invoices: [reserved.bill] }),
+    })
+  } catch { requireThat(false, 'Xero confirmation is pending. Review the draft in Xero.', 502) }
+  if ([400, 401, 403, 422].includes(response.status)) {
+    finish('Rejected')
+    requireThat(false, 'Xero rejected the draft. Check the contact, account code, and connection.', 502)
+  }
+  requireThat(response.ok, 'Xero confirmation is pending. Review the draft in Xero.', 502)
+  let payload: { Invoices?: { InvoiceID?: string; HasErrors?: boolean; ValidationErrors?: unknown[]; Status?: string; Total?: number; CurrencyCode?: string }[] }
+  try { payload = await response.json() }
+  catch { requireThat(false, 'Xero confirmation is pending. Review the draft in Xero.', 502) }
+  const result = payload?.Invoices?.[0]
+  if ((!result?.InvoiceID || result.InvoiceID === '00000000-0000-0000-0000-000000000000') && (result?.HasErrors === true || result?.ValidationErrors?.length)) {
+    finish('Rejected')
+    requireThat(false, 'Xero rejected the draft. Check the contact, account code, and connection.', 502)
+  }
+  requireThat(result?.InvoiceID && uuid.test(result.InvoiceID) && result.Status === 'DRAFT' && result.CurrencyCode === 'QAR' &&
+    typeof result.Total === 'number' && Math.round(result.Total * 100) === reserved.total,
+    'Xero confirmation is pending. Review the draft in Xero.', 502)
+  finish('Sent', result.InvoiceID.toLowerCase())
+  return { externalId: result.InvoiceID.toLowerCase() }
+}
+
+export async function confirmXeroDraftBill(user: Actor, invoiceId: string, xeroId: unknown) {
+  requireThat(user.role === 'owner' && !user.demo, 'Permission denied.', 403)
+  requireThat(typeof xeroId === 'string' && uuid.test(xeroId), 'Enter a valid Xero invoice ID.')
+  const invoice = accessible(user, invoiceId)
+  const record = entries(user.tenant).find(row => row.kind === 'xero-bill-exports' && row.data.invoice === invoiceId && row.status === 'Pending')
+  const connection = xeroConnection(user.tenant)
+  const key = encryptionKey()
+  requireThat(invoice.kind === 'supplier-invoices' && record && connection && key && record.data.connection === connection.id,
+    'A pending export on the current Xero connection is required.', 409)
+  let payload: { Invoices?: { InvoiceID?: string; Type?: string; Status?: string; CurrencyCode?: string; InvoiceNumber?: string;
+    DateString?: string; Total?: number; Contact?: { ContactID?: string } }[] }
+  try {
+    const accessToken = await xeroToken(connection, key, user.tenant)
+    const response = await fetch('https://api.xero.com/api.xro/2.0/Invoices/' + xeroId, {
+      headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
+      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8000),
+    })
+    if (!response.ok) throw new Error('Xero invoice lookup failed.')
+    payload = await response.json()
+  } catch { requireThat(false, 'Xero could not verify this invoice.', 502) }
+  const remote = payload?.Invoices?.[0]
+  requireThat(remote?.InvoiceID?.toLowerCase() === xeroId.toLowerCase() && remote.Type === 'ACCPAY' &&
+    remote.Status !== 'VOIDED' && remote.Status !== 'DELETED' && remote.CurrencyCode === 'QAR' &&
+    remote.InvoiceNumber === invoice.title && remote.DateString?.slice(0, 10) === invoice.data.date &&
+    remote.Contact?.ContactID?.toLowerCase() === record.data.contact.toLowerCase() &&
+    typeof remote.Total === 'number' && Math.round(remote.Total * 100) === Number(invoice.data.amountMinor),
+    'The Xero invoice does not match the pending export.', 409)
+  return transaction(() => {
+    const current = entry(user.tenant, record.id)
+    requireThat(current?.status === 'Pending' && xeroConnection(user.tenant)?.id === connection.id, 'The Xero connection changed during sync.', 409)
+    const externalId = xeroId.toLowerCase()
+    requireThat(!entries(user.tenant).some(row => row.kind === 'xero-bill-exports' && row.status === 'Sent' &&
+      row.data.connection === connection.id && row.data.externalId === externalId), 'This Xero invoice is already linked to an export.', 409)
+    update(user.tenant, { ...current, status: 'Sent', data: { ...current.data, externalId } })
+    audit(user.tenant, user.id, 'integration:xero-bill-confirmed', invoiceId)
+    return { externalId }
   })
 }

@@ -1152,6 +1152,32 @@ test('Xero supplier synchronization is encrypted, tenant-specific and repeatable
   assert.equal(snapshot.xeroIntegration.bills[0].data.dueMinor, '2550')
   assert.equal(JSON.stringify(snapshot).includes('synthetic-xero-secret'), false)
   assert.equal((await (await other.get()).json()).xeroIntegration.bills.length, 0)
+  const create = async (module, fields) => (await owner.send({ action: 'create', module, ...fields })).id
+  const customer = await create('customers', { title: 'Xero customer', contact: 'Example', email: 'xero-contact@example.test' })
+  const site = await create('sites', { title: 'Xero site', customer, kind: 'Site' })
+  const supplier = await create('suppliers', { title: 'Xero vendor', contact: 'Example', email: 'xero-vendor@example.test' })
+  const stock = await create('inventory', { title: 'Xero gloves', site, supplier, unit: 'box', quantity: '0', minimum: '0' })
+  const date = '2026-12-01'
+  const order = await create('purchase-orders', { title: 'XERO-PO', supplier, item: stock, quantity: '2', unitCost: '5.00', date })
+  await owner.send({ action: 'status', id: order, status: 'Ordered' })
+  await owner.send({ action: 'purchase-receipt', id: order, quantity: 2, reference: 'XERO-DELIVERY' })
+  const match = async reference => (await owner.send({ action: 'supplier-invoice', id: order, reference, date, amount: '5.00',
+    lines: [{ item: stock, quantity: 1 }] })).id
+  const invoice = await match('XERO-DRAFT')
+  const pending = await match('XERO-PENDING')
+  const contact = '55555d62-3d67-4251-98d0-5ca3645f588b'
+  const draft = { action: 'send-xero-draft-bill', id: invoice, contact, account: '400' }
+  await owner.send(draft, 409)
+  await owner.send({ action: 'connect-xero', clientId: 'synthetic-xero-client', clientSecret: 'synthetic-xero-secret', writeDrafts: 'on' })
+  const { externalId } = await owner.send(draft)
+  assert.equal((await owner.send(draft)).externalId, externalId)
+  await owner.send({ ...draft, id: pending }, 502)
+  await owner.send({ ...draft, id: pending }, 409)
+  await owner.send({ action: 'confirm-xero-draft-bill', id: pending, xeroId: externalId }, 409)
+  await owner.send({ action: 'confirm-xero-draft-bill', id: pending, xeroId: 'd8855d62-3d67-4251-98d0-5ca3645f588b' })
+  const after = await (await owner.get()).json()
+  assert.equal(after.xeroIntegration.exports.filter(item => item.status === 'Sent').length, 2)
+  assert.equal(after.entries.find(row => row.id === invoice).status, 'Matched')
   await owner.send({ action: 'disconnect-xero' })
   await owner.send(sync, 409)
   const stored = await fixture("SELECT data FROM entries WHERE kind='xero-connection' AND status='Revoked'")

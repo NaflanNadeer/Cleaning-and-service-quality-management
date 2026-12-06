@@ -25,7 +25,7 @@ type Snapshot = {
   permissions?: WorkspacePermissions
   operationalReports?: OperationalReport[]
   accountingIntegration?: boolean
-  xeroIntegration?: { connected: boolean; bills: Entry[] }
+  xeroIntegration?: { connected: boolean; writeDrafts: boolean; exports: { invoice: string; status: string; externalId?: string }[]; bills: Entry[] }
   googleLinked?: boolean
   events: { action: string; entry: string; at: string }[]
   notifications: { id: string; message: string; created: string; read: number }[]
@@ -73,9 +73,35 @@ function XeroSettings({ state, locale, busy, run }: { state: NonNullable<Snapsho
       <p>{t('Connect a Xero Custom Connection to read QAR supplier bills.')}</p>
       <label>{t('Client ID')}<input name="clientId" autoComplete="off" maxLength={128} required /></label>
       <label>{t('Client secret')}<input name="clientSecret" type="password" autoComplete="new-password" maxLength={256} required /></label>
+      <label className="check-label"><input name="writeDrafts" type="checkbox" />{t('Allow export of draft supplier bills')}</label>
       <button className="button primary" disabled={busy}>{t('Connect Xero')}</button>
     </form>}
   </section>
+}
+function XeroDraftBill({ row, state, locale, busy, run }: { row: Entry; state: NonNullable<Snapshot['xeroIntegration']>;
+  locale: Locale; busy: boolean; run: (payload: Payload, done?: (result: Record<string, unknown>) => void, message?: string) => Promise<void> }) {
+  const t = (text: string) => translate(locale, text)
+  const previous = state.exports.find(item => item.invoice === row.id)
+  if (previous?.status === 'Sent') return <p>{t('Xero invoice ID')} · <bdi>{previous.externalId}</bdi></p>
+  if (previous?.status === 'Pending') return <form className="form" onSubmit={event => {
+    event.preventDefault()
+    void run({ action: 'confirm-xero-draft-bill', id: row.id, ...formValues(event.currentTarget) })
+  }}>
+    <p>{t('The export is pending. Look up the draft in Xero before confirming it here.')}</p>
+    <label>{t('Xero invoice ID')}<input name="xeroId" required maxLength={36} /></label>
+    <button className="button secondary" disabled={busy}>{t('Confirm Xero draft')}</button>
+  </form>
+  if (!state.writeDrafts || row.status !== 'Matched') return null
+  return <form className="form" onSubmit={event => {
+    event.preventDefault()
+    if (!window.confirm(t('Create this draft supplier bill in Xero?'))) return
+    void run({ action: 'send-xero-draft-bill', id: row.id, ...formValues(event.currentTarget) })
+  }}>
+    <h3>{t('Export a draft supplier bill')}</h3>
+    <label>{t('Xero contact ID')}<input name="contact" required maxLength={36} /></label>
+    <label>{t('Xero expense account code')}<input name="account" required maxLength={20} /></label>
+    <button className="button secondary" disabled={busy}>{t('Create Xero draft')}</button>
+  </form>
 }
 type Forecast = ReturnType<typeof import('../lib/contract-forecast').forecastContracts>
 function ContractForecast({ locale, account }: { locale: Locale; account: string }) {
@@ -405,6 +431,9 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       } else {
         const message = (failure as Error).message
         if (!(payload instanceof FormData) && payload.action === 'login' && message.includes('authenticator code')) setNeedsCode(true)
+        if (!(payload instanceof FormData) && payload.action === 'send-xero-draft-bill') {
+          try { await load(false) } catch { /* Keep the export error visible if the workspace cannot refresh. */ }
+        }
         setError(message)
       }
     } finally { setBusy(false) }
@@ -482,7 +511,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
     </div></main>
   </div>
 
-  const { entries, user, accounts, events, notifications, subscription, billing } = snapshot
+  const { entries, user, accounts, events, notifications, subscription, billing, xeroIntegration } = snapshot
   const rows = (kind: string) => entries.filter(row => row.kind === kind)
   const named = (id: string) => entries.find(row => row.id === id)?.title ?? '—'
   const manager = user.role === 'owner' || user.role === 'manager'
@@ -711,6 +740,8 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           </>}
           <button className="button secondary" disabled={busy}>{t('Record return')}</button>
         </form>}
+        {row.kind === 'supplier-invoices' && user.role === 'owner' && xeroIntegration?.connected &&
+          <XeroDraftBill key={row.id} row={row} state={xeroIntegration} locale={locale} busy={busy} run={run} />}
         {row.kind === 'purchase-returns' && row.data.invoice && <p>{t('Credit note')} {row.data.creditReference} · {named(row.data.invoice)} · {currency(Number(row.data.creditMinor) / 100)}</p>}
         {row.kind === 'supplier-invoices' && rows('purchase-returns').filter(item => item.data.invoice === row.id).map(item =>
           <p key={item.id}>{t('Credit note')} {item.data.creditReference} · {currency(Number(item.data.creditMinor) / 100)}</p>

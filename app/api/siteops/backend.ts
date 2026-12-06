@@ -1,4 +1,4 @@
-import { configureXero, disconnectXero, syncXeroBills, xeroAvailable, xeroConnection } from '../../../lib/xero-sync'
+import { configureXero, disconnectXero, syncXeroBills, confirmXeroDraftBill, sendXeroDraftBill, xeroAvailable, xeroConnection } from '../../../lib/xero-sync'
 import { forecastContracts } from '../../../lib/contract-forecast'
 import { automaticPaymentSetting, disableAutomaticPayment, startAutomaticPaymentSetup } from '../../../lib/automatic-payments'
 import { googleConfig, googleIdentity, googleStart, googleState, validateGoogleState } from '../../../lib/google-signin'
@@ -286,7 +286,11 @@ export async function GET(req: NextRequest) {
       googleLinked: !user.demo && !!googleConfig() ? !!db.prepare('SELECT 1 FROM google_identities WHERE account=?').get(identity) : undefined,
       xeroIntegration: user.role === 'owner' && !user.demo && xeroAvailable() ? (() => {
         const connection = xeroConnection(user.tenant)
-        return { connected: !!connection, bills: connection ? all.filter(row => row.kind === 'xero-bills' && row.data.connection === connection.id)
+        return { connected: !!connection, writeDrafts: connection?.data.writeDrafts === 'true',
+          exports: all.filter(row => row.kind === 'xero-bill-exports' && ['Pending','Sent'].includes(row.status)).map(row => ({
+            invoice: row.data.invoice, status: row.status, externalId: row.data.externalId,
+          })),
+          bills: connection ? all.filter(row => row.kind === 'xero-bills' && row.data.connection === connection.id)
           .sort((a, b) => b.data.date.localeCompare(a.data.date)).slice(0, 100) : [] }
       })() : undefined,
       accountingIntegration: user.role === 'owner' ? all.some(row => row.kind === 'accounting-key' && row.status === 'Active') : undefined,
@@ -567,6 +571,8 @@ export async function POST(req: NextRequest) {
     }
     if (action === 'insight') return json({ insight: await insight(requestUser, body.mode, body.polish === true) })
     if (action === 'setup-automatic-payment') return json({ url: await startAutomaticPaymentSetup(requestUser) })
+    if (action === 'confirm-xero-draft-bill') return json(await confirmXeroDraftBill(requestUser, id, body.xeroId))
+    if (action === 'send-xero-draft-bill') return json(await sendXeroDraftBill(requestUser, id, body))
     if (action === 'sync-xero-bills') return json(await syncXeroBills(requestUser, body.month, body.page))
     if (action === 'start-checkout') return json({ url: await startCheckout(requestUser, id) })
     const result = transaction(() => {

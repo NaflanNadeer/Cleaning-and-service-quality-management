@@ -1,6 +1,20 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+
+  'Xero confirmation is pending. Review the draft in Xero.': 'تأكيد Xero قيد الانتظار. راجع المسودة في Xero.',
+  'This bill is awaiting Xero confirmation. Check Xero before sending it again.': 'تنتظر هذه الفاتورة تأكيد Xero. راجع Xero قبل إعادة الإرسال.',
+  'The Xero invoice does not match the pending export.': 'فاتورة Xero لا تطابق التصدير المعلّق.',
+  'This Xero invoice is already linked to an export.': 'فاتورة Xero هذه مرتبطة بتصدير سابق.',
+  'Allow export of draft supplier bills': 'السماح بتصدير مسودات فواتير الموردين',
+  'Xero invoice ID': 'معرّف الفاتورة في Xero',
+  'The export is pending. Look up the draft in Xero before confirming it here.': 'التصدير قيد التأكيد. ابحث عن المسودة في Xero قبل تأكيدها هنا.',
+  'Confirm Xero draft': 'تأكيد مسودة Xero',
+  'Create this draft supplier bill in Xero?': 'هل تريد إنشاء مسودة فاتورة المورد هذه في Xero؟',
+  'Export a draft supplier bill': 'تصدير مسودة فاتورة مورد',
+  'Xero contact ID': 'معرّف جهة الاتصال في Xero',
+  'Xero expense account code': 'رمز حساب المصروفات في Xero',
+  'Create Xero draft': 'إنشاء مسودة في Xero',
   "Three-month contract forecast": "توقعات العقود لثلاثة أشهر",
   "Revenue follows active contract dates. Estimated costs use recorded costs per covered day from up to three completed months.": "تستند الإيرادات إلى تواريخ العقود السارية. تستند التكاليف المقدّرة إلى التكاليف المسجّلة لكل يوم مشمول بالعقد خلال ما يصل إلى ثلاثة أشهر مكتملة.",
   "No contracts cover the forecast period.": "لا توجد عقود تغطي فترة التوقعات.",
