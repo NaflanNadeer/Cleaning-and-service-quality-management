@@ -44,6 +44,13 @@ const schema = `
     amount_minor INTEGER NOT NULL CHECK(amount_minor>0), period TEXT NOT NULL, issued TEXT NOT NULL,
     paid TEXT, reference TEXT, UNIQUE(tenant,period)
   );
+  CREATE TABLE IF NOT EXISTS billing_tax_rules(
+    tenant TEXT PRIMARY KEY REFERENCES tenants(id), rate_basis_points INTEGER NOT NULL CHECK(rate_basis_points>=0)
+  );
+  CREATE TABLE IF NOT EXISTS invoice_tax(
+    invoice TEXT PRIMARY KEY REFERENCES invoices(id), net_minor INTEGER NOT NULL,
+    tax_minor INTEGER NOT NULL, rate_basis_points INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS recurring_billing(
     tenant TEXT PRIMARY KEY REFERENCES tenants(id), enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
   );

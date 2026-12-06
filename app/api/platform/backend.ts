@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { minorUnits } from '../../../lib/contract-metrics'
 import { actor } from '../../../lib/auth'
 import { audit, db, transaction } from '../../../lib/db'
 import { issueMonthlyInvoice, plans, type Plan } from '../../../lib/subscriptions'
@@ -24,10 +25,10 @@ export function GET(request: NextRequest) {
   try {
     operator(request)
     return json({
-      tenants: db.prepare(`SELECT t.id,t.name,COALESCE(s.plan,'Starter') AS plan,s.trial_end AS "trialEnd",COALESCE(b.enabled,0) AS "recurringBilling"
-        FROM tenants t LEFT JOIN subscriptions s ON s.tenant=t.id LEFT JOIN recurring_billing b ON b.tenant=t.id WHERE t.demo=0 ORDER BY t.name LIMIT 500`).all(),
-      invoices: db.prepare(`SELECT i.id,t.name,i.plan,i.amount_minor AS amount,i.period,i.paid,i.reference
-        FROM invoices i JOIN tenants t ON t.id=i.tenant ORDER BY i.issued DESC LIMIT 500`).all(),
+      tenants: db.prepare(`SELECT t.id,t.name,COALESCE(s.plan,'Starter') AS plan,s.trial_end AS "trialEnd",COALESCE(b.enabled,0) AS "recurringBilling", COALESCE(r.rate_basis_points,0) AS "taxRate"
+        FROM tenants t LEFT JOIN subscriptions s ON s.tenant=t.id LEFT JOIN recurring_billing b ON b.tenant=t.id LEFT JOIN billing_tax_rules r ON r.tenant=t.id WHERE t.demo=0 ORDER BY t.name LIMIT 500`).all(),
+      invoices: db.prepare(`SELECT i.id,t.name,i.plan,i.amount_minor AS amount,i.period,i.paid,i.reference,COALESCE(x.tax_minor,0) AS tax
+        FROM invoices i JOIN tenants t ON t.id=i.tenant LEFT JOIN invoice_tax x ON x.invoice=i.id ORDER BY i.issued DESC LIMIT 500`).all(),
     })
   } catch (error) { return failed(error) }
 }
@@ -67,6 +68,14 @@ export async function POST(request: NextRequest) {
         return
       }
       requireThat(typeof body.tenant === 'string' && db.prepare('SELECT 1 FROM tenants WHERE id=? AND demo=0').get(body.tenant), 'Workspace unavailable.', 404)
+      if (body.action === 'billing-tax') {
+        requireThat(typeof body.rate === 'string' && /^\d{1,3}(\.\d{1,2})?$/.test(body.rate), 'Enter a tax rate with up to two decimal places.')
+        const rate = minorUnits(body.rate)
+        db.prepare('INSERT INTO billing_tax_rules VALUES(?,?) ON CONFLICT(tenant) DO UPDATE SET rate_basis_points=excluded.rate_basis_points')
+          .run(body.tenant, rate)
+        audit(body.tenant, user.id, 'invoice:tax-rate-updated', body.tenant)
+        return
+      }
       if (body.action === 'recurring-billing') {
         requireThat(body.enabled === 'yes' || body.enabled === 'no', 'Choose a billing setting.')
         db.prepare('INSERT INTO recurring_billing VALUES(?,?) ON CONFLICT(tenant) DO UPDATE SET enabled=excluded.enabled')

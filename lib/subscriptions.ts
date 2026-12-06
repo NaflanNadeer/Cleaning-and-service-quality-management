@@ -18,9 +18,16 @@ export function subscription(tenant: string, demo: number) {
 
 export function issueMonthlyInvoice(tenant: string, period: string, plan: Plan, actor: string) {
   const id = randomUUID()
+  const rule = db.prepare('SELECT rate_basis_points FROM billing_tax_rules WHERE tenant=?').get(tenant)
+  const rate = Number(rule?.rate_basis_points ?? 0)
+  const net = plans[plan].monthlyQar * 100
+  const tax = Math.round(net * rate / 10_000)
   const issued = db.prepare('INSERT INTO invoices(id,tenant,plan,amount_minor,period,issued) VALUES(?,?,?,?,?,?) ON CONFLICT(tenant,period) DO NOTHING')
-    .run(id, tenant, plan, plans[plan].monthlyQar * 100, period, new Date().toISOString()).changes
-  if (issued) audit(tenant, actor, 'invoice:issue', id)
+    .run(id, tenant, plan, net + tax, period, new Date().toISOString()).changes
+  if (issued) {
+    if (rate) db.prepare('INSERT INTO invoice_tax VALUES(?,?,?,?)').run(id, net, tax, rate)
+    audit(tenant, actor, 'invoice:issue', id)
+  }
   return !!issued
 }
 

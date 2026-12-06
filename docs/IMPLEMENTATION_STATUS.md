@@ -22,6 +22,10 @@ SLA notification times are captured when a request or correction is created. Man
 
 Managers can attach a supplier credit note to a billed stock return. Credits reduce the outstanding invoice balance and reopen order quantities for replacement. A credit recorded after payment preserves the original payment record and creates a refund balance. Finance can reconcile full or partial refunds against external payment references.
 
+The contract reports flag materials costs against a prorated materials budget, repeated overtime, completed unplanned visits, and declining contribution margins. Overtime and unplanned visits use explicitly assigned contract records. Margin comparisons combine versions of the same contract.
+
+Platform operators can set a per-workspace percentage tax for new subscription invoices. The invoice retains its original subtotal, rate and tax when the configured rate changes. Existing invoices keep their original totals.
+
 The current implementation uses Next.js and TypeScript with SQLite for local or persistent-host use and PostgreSQL for Vercel and Neon. It uses tenant-filtered SQL for records and resolves linked IDs under the applicable tenant and user scope. Business records are stored as typed-by-module JSON payloads with relational tenant membership, attachment and occurrence constraints. The M0 documents describe the target design.
 
 ## Remaining full-product scope
@@ -29,8 +33,8 @@ The current implementation uses Next.js and TypeScript with SQLite for local or 
 - Live Google OAuth consent and callback verification with configured credentials. Additional identity providers.
 - Complete Arabic form and message translations, RTL coverage across all printed views, additional workforce languages.
 - Accounting-vendor connectors and live synchronization verification. A tenant-scoped, revocable v1 accounting export is available.
-- Advanced analytics and full profitability accounting, WhatsApp and web-push automation.
-- Live payment onboarding and end-to-end provider verification, automatic collection and tax rules, richer platform administration and feature entitlements, broader AI assistants and Saqrih integrations.
+- Advanced forecasting and full profitability accounting, WhatsApp and web-push automation.
+- Live payment onboarding and end-to-end provider verification, automatic collection and jurisdiction-specific tax automation, richer platform administration and feature entitlements, broader AI assistants and Saqrih integrations.
 - Production Neon deployment verification and load testing, hosting recovery drill, security review and commercial deployment.
 
 A deployed Neon database can use the SQLite import command when migrating an existing workspace. See [Vercel deployment](VERCEL.md) for connection variables and setup verification.

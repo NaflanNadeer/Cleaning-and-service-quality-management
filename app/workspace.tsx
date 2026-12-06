@@ -28,11 +28,47 @@ type Snapshot = {
   googleLinked?: boolean
   events: { action: string; entry: string; at: string }[]
   notifications: { id: string; message: string; created: string; read: number }[]
-  billing?: { checkout: boolean; invoices: { id: string; plan: string; amount: number; period: string; paid: string | null }[] }
+  billing?: { checkout: boolean; invoices: { id: string; plan: string; amount: number; period: string; paid: string | null; tax: number }[] }
   notificationSettings?: { enabled: boolean; email: boolean; quietStart: number; quietEnd: number }
   aiPolish?: boolean
   scopedSite?: string
   subscription?: { plan: string; monthlyQar: number; sites: number; employees: number; trial: boolean; trialEnd: number | null }
+}
+type ContractDriver = {
+  id: string; title: string; margin: number | null; priorMargin: number | null; materialsBudget: number | null
+  materialsCost: number; overtimeMinutes: number; overtimeShifts: number; unplannedVisits: number
+}
+function ContractDrivers({ month, locale, account }: { month: string; locale: Locale; account: string }) {
+  const [result, setResult] = useState<{ month: string; account: string; rows?: ContractDriver[] }>()
+  const t = (text: string) => translate(locale, text)
+  const currency = (amount: number) => formatCurrency(amount / 100, locale)
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetch(endpoint + '?contract-report=drivers&month=' + encodeURIComponent(month), { signal: controller.signal, cache: 'no-store' })
+      .then(async response => {
+        if (!response.ok) throw new Error('Report unavailable.')
+        const body = await response.json()
+        setResult({ month, account, rows: body.contracts })
+      }).catch(() => { if (!controller.signal.aborted) setResult({ month, account }) })
+    return () => controller.abort()
+  }, [month, account])
+  const current = result?.month === month && result.account === account ? result : undefined
+  return <section className="panel table-panel">
+    <div className="panel-heading"><div><h2>{t('Contract cost and margin signals')}</h2>
+      <p>{t('Compare margins with the previous month. Overtime and unplanned visits use records linked to a contract.')}</p></div></div>
+    {!current ? <p role="status">{t('Loading report…')}</p> : !current.rows ? <p role="alert">{t('Report unavailable.')}</p> :
+      !current.rows.length ? <p>{t('No contracts cover this month.')}</p> : <div className="table-scroll"><table>
+        <thead><tr>{['Contract', 'Materials cost and budget', 'Overtime', 'Unplanned visits', 'Margin change'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
+        <tbody>{current.rows.map(row => {
+          const marginChange = row.margin === null || row.priorMargin === null ? null : row.margin - row.priorMargin
+          return <tr key={row.id}><td>{row.title}</td><td>{currency(row.materialsCost)}{row.materialsBudget === null ? ' · ' + t('No materials budget') :
+            ' / ' + currency(row.materialsBudget) + (row.materialsCost > row.materialsBudget ? ' · ' + t('Over budget') : '')}</td>
+            <td>{row.overtimeMinutes} {t('min')} · {row.overtimeShifts} {t('shifts')}{row.overtimeShifts > 1 ? ' · ' + t('Repeated overtime') : ''}</td>
+            <td>{row.unplannedVisits}</td><td>{marginChange === null ? '—' : marginChange.toFixed(1) + ' ' + t('percentage points')}
+              {marginChange !== null && marginChange < 0 ? ' · ' + t('Declining margin') : ''}</td></tr>
+        })}</tbody>
+      </table></div>}
+  </section>
 }
 function OperationalExportForm({ reports, today, locale }: { reports: OperationalReport[]; today: string; locale: Locale }) {
   const t = (value: string) => translate(locale, value)
@@ -538,6 +574,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         <label>Notify management after breach (minutes)<input name="slaManagementMinutes" type="number" min={0} max={43200} defaultValue={row.data.slaManagementMinutes} /></label>
         <label>Escalate to owners after breach (minutes)<input name="slaEscalationMinutes" type="number" min={1} max={43200} defaultValue={row.data.slaEscalationMinutes} /></label>
         <label>Monthly cost budget (QAR)<input name="monthlyBudget" inputMode="decimal" defaultValue={row.data.monthlyBudget} /></label>
+        <label>{t('Monthly materials budget (QAR)')}<input name="materialsBudget" inputMode="decimal" defaultValue={row.data.materialsBudget} /></label>
         <label>Amendment reason<textarea name="reason" required maxLength={1000} /></label>
         <button className="button secondary" disabled={busy}>Create amendment draft</button>
       </form>}
@@ -738,6 +775,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           const percentage = metrics.scheduled ? Math.round(100 * metrics.onTime / metrics.scheduled) + '% · Target ' + contract.data.target + '%' : '—'
           return <tr key={contract.id}><td>{contract.title}</td><td>{metrics.revenue === null ? '—' : currency(metrics.revenue / 100)}</td><td>{currency(metrics.cash / 100)}</td><td>{metrics.budget === null ? '—' : currency(metrics.budget / 100)}</td><td>{currency(metrics.costs / 100)}</td><td>{metrics.contribution === null ? '—' : currency(metrics.contribution / 100)}</td><td>{metrics.margin === null ? '—' : metrics.margin.toFixed(1) + '%'}</td><td>{percentage}</td><td>{displayDate(contract.data.end)}</td></tr>
         })}</tbody></table></div>{!rows('contracts').length && <div className="empty">Add a contract to see financial records.</div>}</section></>}
+        {current === 'reports' && (manager || user.role === 'finance-officer') && <ContractDrivers month={reportMonth} locale={locale} account={user.id} />}
         {current === 'service-reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> SERVICE PERFORMANCE</div><h1>{t('Service reports')}</h1><p>{t('Published service summaries for customer locations.')}</p></div>{manager && <button className="button primary" onClick={() => open('publish-report')}><Plus size={18} /> Publish report</button>}</div><section className="panel table-panel">{rows('service-reports').length ? <div className="table-scroll"><table><thead><tr><th>{t('Location')}</th><th>{t('Period')}</th><th>{t('Work completed')}</th><th>Inspections</th><th>{t('Quality score')}</th><th>{t('SLA compliance')}</th><th>{t('Download')}</th></tr></thead><tbody>{rows('service-reports').map(report => <tr key={report.id}><td>{report.data.location}</td><td>{displayDate(report.data.start)} – {displayDate(report.data.end)}</td><td>{report.data.completed} / {report.data.scheduled}</td><td>{report.data.inspections}</td><td>{report.data.average}</td><td>{report.data.slaMet === undefined ? '—' : t('Met') + ' ' + report.data.slaMet + ' · ' + t('Missed') + ' ' + report.data.slaMissed}</td><td><a className="button secondary" href={endpoint + '?report-pdf=' + encodeURIComponent(report.id) + '&language=' + locale}><ArrowDownToLine size={15} /> PDF</a></td></tr>)}</tbody></table></div> : <div className="empty"><FileCheck2 size={26} /><strong>{t('No published reports')}</strong></div>}</section></>}
         {current === 'intelligence' && <><div className="page-heading"><div><div className="eyebrow"><i /> MANAGEMENT</div><h1>Operations intelligence</h1><p>Analyze actual workload, service quality and stock levels across your locations.</p></div></div>
           {subscription?.plan === 'Business' ? <section className="panel operator-form"><h2>Run an analysis</h2><form className="form" onSubmit={event => {
@@ -787,7 +825,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         {current === 'settings' && billing && billing.invoices.length > 0 && <section className="panel table-panel">
           <div className="panel-heading"><div><h2>Invoices</h2><p>Payments are confirmed after the payment provider reports settlement.</p></div></div>
           <div className="table-scroll"><table><thead><tr><th>Billing month</th><th>Plan</th><th>Amount</th><th>Status</th><th /></tr></thead><tbody>
-          {billing.invoices.map(invoice => <tr key={invoice.id}><td>{invoice.period}</td><td>{invoice.plan}</td><td>{currency(invoice.amount / 100)}</td><td>{invoice.paid ? 'Paid' : 'Unpaid'}</td>
+          {billing.invoices.map(invoice => <tr key={invoice.id}><td>{invoice.period}</td><td>{invoice.plan}</td><td>{currency(invoice.amount / 100)}{invoice.tax > 0 && <small> · {t('Tax')} {currency(invoice.tax / 100)}</small>}</td><td>{invoice.paid ? 'Paid' : 'Unpaid'}</td>
           <td>{billing.checkout && !invoice.paid && <button className="button primary" disabled={busy} onClick={() => void run({ action: 'start-checkout', id: invoice.id }, result => {
             if (typeof result.url === 'string') window.location.assign(result.url)
           }, '')}>Pay invoice</button>}</td></tr>)}

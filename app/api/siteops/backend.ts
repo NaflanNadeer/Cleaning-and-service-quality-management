@@ -18,7 +18,7 @@ import { actor, hash, matches, passwordHash, startSession } from '../../../lib/a
 import { add, audit, db, entries, entry, transaction } from '../../../lib/db'
 import { accessible, accountPermissions, assignAccountRole, saveCustomRole, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, recordSupplierRefund, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, notifySiteSupervisors, validateWorkChecklist, reviewFieldEvidence, visible } from '../../../lib/operations'
 
-import { contractMetrics } from '../../../lib/contract-metrics'
+import { contractMetrics, previousReportingMonth } from '../../../lib/contract-metrics'
 import { qatarDate } from '../../../lib/catalog'
 import { subscription } from '../../../lib/subscriptions'
 
@@ -181,11 +181,47 @@ export async function GET(req: NextRequest) {
     if (query.has('contract-report')) {
       requireThat(isManager(user) || workspaceRole(user) === 'finance-officer', 'Permission denied.', 403)
       const report = query.get('contract-report')
-      requireThat(report === 'renewals' || report === 'contribution', 'Choose a contract report.')
+      requireThat(report === 'renewals' || report === 'contribution' || report === 'drivers', 'Choose a contract report.')
       const contracts = rows.filter(row => row.kind === 'contracts')
       const today = qatarDate()
       const month = query.get('month') ?? today.slice(0, 7)
-      if (report === 'contribution') requireThat(/^\d{4}-(0[1-9]|1[0-2])$/.test(month), 'Choose a valid reporting month.')
+      if (report !== 'renewals') requireThat(month >= '0001-01' && /^\d{4}-(0[1-9]|1[0-2])$/.test(month), 'Choose a valid reporting month.')
+      if (report === 'drivers') {
+        const previous = previousReportingMonth(month)
+        const issued = contracts.filter(row => ['Active', 'Expired'].includes(row.status))
+        const versions = new Map(issued.map(row => [row.id, row]))
+        const families = new Map<string, typeof issued>()
+        for (const contract of issued) {
+          const chain = new Set<string>()
+          let root = contract
+          while (versions.has(root.data.previous) && !chain.has(root.data.previous)) {
+            chain.add(root.id)
+            root = versions.get(root.data.previous)!
+          }
+          const family = families.get(root.id) ?? []
+          family.push(contract)
+          families.set(root.id, family)
+        }
+        return json({ contracts: [...families].flatMap(([id, family]) => {
+          const combined = (period: string) => {
+            const metrics = family.map(contract => contractMetrics(contract, all, period, today))
+            const revenue = metrics.reduce((total, item) => total + (item.revenue ?? 0), 0)
+            const costs = metrics.reduce((total, item) => total + item.costs, 0)
+            const covered = metrics.filter(item => item.revenue !== null)
+            return { metrics, covered, margin: revenue > 0 ? 100 * (revenue - costs) / revenue : null }
+          }
+          const { metrics, covered, margin } = combined(month)
+          if (!covered.length) return []
+          return [{
+            id, title: versions.get(id)?.title ?? family[0].title, margin, priorMargin: combined(previous).margin,
+            materialsBudget: covered.every(item => item.materialsBudget !== null) ? covered.reduce((total, item) => total + (item.materialsBudget ?? 0), 0) : null,
+            materialsCost: metrics.reduce((total, item) => total + item.materialsCost, 0),
+            overtimeMinutes: metrics.reduce((total, item) => total + item.overtimeMinutes, 0),
+            overtimeShifts: metrics.reduce((total, item) => total + item.overtimeShifts, 0),
+            unplannedVisits: metrics.reduce((total, item) => total + item.unplannedVisits, 0),
+          }]
+        }) })
+      }
       const records = new Map(rows.map(row => [row.id, row]))
       const values = report === 'renewals' ? [
         ['Contract', 'Location', 'Status', 'Effective date', 'End date', 'Notice days', 'Renewal status'],
@@ -247,7 +283,7 @@ export async function GET(req: NextRequest) {
       accountingIntegration: user.role === 'owner' ? all.some(row => row.kind === 'accounting-key' && row.status === 'Active') : undefined,
       operationalReports, permissions: customRole ? permissions : undefined,
       accounts, events, scopedSite, notificationSettings: user.demo ? undefined : deliverySettings(user.id), aiPolish: isManager(user) && !!process.env.SITEOPS_OPENAI_KEY && !user.demo,
-      billing: (user.role === 'owner' || workspaceRole(user) === 'finance-officer') && !user.demo ? { checkout: user.role === 'owner' && checkoutEnabled(), invoices: db.prepare('SELECT id,plan,amount_minor AS amount,period,paid,reference FROM invoices WHERE tenant=? ORDER BY period DESC LIMIT 100').all(user.tenant) } : undefined, notifications: customRole ? [] : db.prepare('SELECT event_key AS id,message,created,read FROM notifications WHERE account=? ORDER BY created DESC LIMIT 40').all(user.id), subscription: isManager(user) ? subscription(user.tenant, user.demo) : undefined,
+      billing: (user.role === 'owner' || workspaceRole(user) === 'finance-officer') && !user.demo ? { checkout: user.role === 'owner' && checkoutEnabled(), invoices: db.prepare('SELECT i.id,i.plan,i.amount_minor AS amount,i.period,i.paid,i.reference,COALESCE(x.tax_minor,0) AS tax FROM invoices i LEFT JOIN invoice_tax x ON x.invoice=i.id WHERE i.tenant=? ORDER BY i.period DESC LIMIT 100').all(user.tenant) } : undefined, notifications: customRole ? [] : db.prepare('SELECT event_key AS id,message,created,read FROM notifications WHERE account=? ORDER BY created DESC LIMIT 40').all(user.id), subscription: isManager(user) ? subscription(user.tenant, user.demo) : undefined,
     })
   } catch (error) { return errorResponse(error) }
 }
