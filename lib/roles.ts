@@ -24,3 +24,15 @@ export function workspaceRole(account: { role: string; scope: string }) {
 export function rolePermissions(role: string) {
   return isDelegatedRole(role) ? delegatedRoles[role] : undefined
 }
+
+export type WorkspacePermissions = { label: string; readable: string[]; writable: string[]; statuses: string[]; pages: string[] }
+
+export const customWritable = ['customers', 'sites', 'workforce', 'services', 'work', 'shifts', 'checklists', 'schedules', 'closures', 'seasonal-hours', 'inspection-templates', 'inspections', 'corrections', 'requests', 'inventory', 'suppliers', 'purchase-orders', 'assets', 'maintenance', 'safety', 'training', 'costs']
+export const customStatuses = ['customers', 'services', 'closures', 'seasonal-hours', 'suppliers', 'inspection-templates', 'checklists', 'schedules', 'assets', 'safety']
+export function isCustomRole(role: unknown): role is string {
+  return typeof role === 'string' && /^custom:[0-9a-f-]{36}$/.test(role)
+}
+
+export function customPermissionSet(label: string, readable: string[], writable: string[], statuses: string[]): WorkspacePermissions {
+  return { label, readable, writable, statuses, pages: ['overview', ...readable] }
+}

@@ -921,3 +921,40 @@ test('bulk training is atomic and does not duplicate a retried assignment', asyn
   const rows = (await (await owner.get()).json()).entries.filter(row => row.kind === 'training' && row.title === batch.title)
   assert.deepEqual(rows.map(row => row.data.employee).sort(), [first, second].sort())
 })
+
+test('owners can assign and revise tenant-scoped custom permissions', async () => {
+  const owner = client()
+  const outside = client()
+  const member = client()
+  const password = 'synthetic-custom-role-password'
+  const email = 'custom-role-member@example.test'
+  await owner.send({ action: 'register', name: 'Custom permissions', email: 'custom-role-owner@example.test', password })
+  await outside.send({ action: 'register', name: 'Other workspace', email: 'custom-role-outside@example.test', password })
+  const service = { action: 'create', module: 'services', title: 'Scheduled floor care', minutes: '15', scope: 'Clean and inspect' }
+  const customer = await owner.send({ action: 'create', module: 'customers', title: 'Private customer', contact: 'Example', email: 'custom-role-customer@example.test' })
+  const definition = { action: 'save-custom-role', title: 'Catalogue operator', readable: ['services'], writable: ['services'], statuses: ['services'] }
+  await owner.send({ ...definition, writable: ['inventory'] }, 400)
+  const { id } = await owner.send(definition)
+  const assignment = { action: 'provision', role: 'custom:' + id, email, password }
+  await outside.send(assignment, 404)
+  await owner.send(assignment)
+  await member.send({ action: 'login', email, password })
+  await member.send(definition, 403)
+  const { id: serviceId } = await member.send(service)
+  await member.send({ action: 'status', id: serviceId, status: 'Archived' })
+  await member.send({ action: 'status', id: customer.id, status: 'Archived' }, 404)
+  await member.send({ ...service, module: 'customers' }, 403)
+  const workspace = async () => (await member.get()).json()
+  const initial = await workspace()
+  assert.deepEqual(initial.entries.map(row => row.id), [serviceId])
+  assert.deepEqual(initial.permissions.pages, ['overview', 'services'])
+  await owner.send({ ...definition, id, title: 'Catalogue reader', writable: [], statuses: [] })
+  assert.equal((await workspace()).permissions.label, 'Catalogue reader')
+  await member.send(service, 403)
+  await member.send({ action: 'status', id: serviceId, status: 'Active' }, 403)
+  await owner.send({ ...definition, id, status: 'Archived' })
+  assert.deepEqual((await workspace()).entries, [])
+  const account = (await (await owner.get()).json()).accounts.find(item => item.email === email)
+  await owner.send({ action: 'assign-account-role', id: account.id, role: 'manager' })
+  assert.equal((await workspace()).user.role, 'manager')
+})

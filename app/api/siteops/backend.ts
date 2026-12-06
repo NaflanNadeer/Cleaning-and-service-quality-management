@@ -7,14 +7,14 @@ import { issueAccountLink, redeemAccountLink } from '../../../lib/account-links'
 import { checkoutEnabled, startCheckout } from '../../../lib/checkout'
 import { newTotpSecret, useSecondFactor, verifyTotp } from '../../../lib/totp'
 import type { FieldDownload } from '../../../lib/field-work'
-import { workspaceRole } from '../../../lib/roles'
+import { isCustomRole, workspaceRole } from '../../../lib/roles'
 import { randomUUID } from 'node:crypto'
 import { after, NextRequest, NextResponse } from 'next/server'
 import QRCode from 'qrcode'
 import sharp from 'sharp'
 import { actor, hash, matches, passwordHash, startSession } from '../../../lib/auth'
 import { add, audit, db, entries, entry, transaction } from '../../../lib/db'
-import { accessible, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, recordSupplierRefund, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, notifySiteSupervisors, validateWorkChecklist, reviewFieldEvidence, visible } from '../../../lib/operations'
+import { accessible, accountPermissions, assignAccountRole, saveCustomRole, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, recordSupplierRefund, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, notifySiteSupervisors, validateWorkChecklist, reviewFieldEvidence, visible } from '../../../lib/operations'
 
 import { contractMetrics } from '../../../lib/contract-metrics'
 import { qatarDate } from '../../../lib/catalog'
@@ -85,7 +85,9 @@ export async function GET(req: NextRequest) {
       return new Response(new Uint8Array(bytes), { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store' } })
     }
     const all = entries(user.tenant)
-    const rows = all.filter(row => visible(user, row))
+    const customRole = isCustomRole(workspaceRole(user))
+    const permissions = accountPermissions(user)
+    const rows = all.filter(row => visible(user, row, permissions))
     if (query.has('field')) {
       requireThat(user.role === 'employee', 'Field downloads are available to employees.', 403)
       const today = qatarDate()
@@ -143,7 +145,10 @@ export async function GET(req: NextRequest) {
       a.active,CASE WHEN (l.account IS NULL AND a.password='') OR l.accepted=0 THEN 1 ELSE 0 END AS pending
       FROM accounts a LEFT JOIN workspace_links l ON l.account=a.id LEFT JOIN accounts root ON root.id=l.identity
       WHERE a.tenant=? AND a.id<>? ORDER BY 2
-    `).all(user.tenant, user.id).map(({ scope, ...account }) => ({ ...account, role: workspaceRole({ scope: String(scope), role: String(account.role) }) })) : []
+    `).all(user.tenant, user.id).map(({ scope, ...account }) => ({
+      ...account, role: workspaceRole({ scope: String(scope), role: String(account.role) }),
+      assignable: account.role === 'manager' && (scope === '' || String(scope).startsWith('role:')),
+    })) : []
     const events = isManager(user) || workspaceRole(user) === 'auditor' ? db.prepare('SELECT action,entry,at FROM audit WHERE tenant=? ORDER BY id DESC LIMIT 15').all(user.tenant) : []
     const identity = identityFor(user.id)
     return json({
@@ -164,8 +169,9 @@ export async function GET(req: NextRequest) {
         }
         return { ...row, data: locationToken && isManager(user) ? { ...data, hasQr: 'true' } : data }
       }),
+      permissions: customRole ? permissions : undefined,
       accounts, events, scopedSite, notificationSettings: user.demo ? undefined : deliverySettings(user.id), aiPolish: isManager(user) && !!process.env.SITEOPS_OPENAI_KEY && !user.demo,
-      billing: (user.role === 'owner' || workspaceRole(user) === 'finance-officer') && !user.demo ? { checkout: user.role === 'owner' && checkoutEnabled(), invoices: db.prepare('SELECT id,plan,amount_minor AS amount,period,paid,reference FROM invoices WHERE tenant=? ORDER BY period DESC LIMIT 100').all(user.tenant) } : undefined, notifications: db.prepare('SELECT event_key AS id,message,created,read FROM notifications WHERE account=? ORDER BY created DESC LIMIT 40').all(user.id), subscription: isManager(user) ? subscription(user.tenant, user.demo) : undefined,
+      billing: (user.role === 'owner' || workspaceRole(user) === 'finance-officer') && !user.demo ? { checkout: user.role === 'owner' && checkoutEnabled(), invoices: db.prepare('SELECT id,plan,amount_minor AS amount,period,paid,reference FROM invoices WHERE tenant=? ORDER BY period DESC LIMIT 100').all(user.tenant) } : undefined, notifications: customRole ? [] : db.prepare('SELECT event_key AS id,message,created,read FROM notifications WHERE account=? ORDER BY created DESC LIMIT 40').all(user.id), subscription: isManager(user) ? subscription(user.tenant, user.demo) : undefined,
     })
   } catch (error) { return errorResponse(error) }
 }
@@ -382,8 +388,8 @@ export async function POST(req: NextRequest) {
       response.cookies.delete(cookie)
       return response
     }
-    const user = getActor(req)
-    requireThat(body.expectedWorkspace === undefined || body.expectedWorkspace === user.id, 'Workspace changed in another tab. Reopen this page.', 409)
+    const requestUser = getActor(req)
+    requireThat(body.expectedWorkspace === undefined || body.expectedWorkspace === requestUser.id, 'Workspace changed in another tab. Reopen this page.', 409)
     const id = typeof body.id === 'string' ? body.id : ''
     if (action === 'switch-workspace' || action === 'create-workspace') {
       return transaction(() => {
@@ -399,9 +405,11 @@ export async function POST(req: NextRequest) {
         return session(req, createWorkspace(name, { identity }), true)
       })
     }
-    if (action === 'insight') return json({ insight: await insight(user, body.mode, body.polish === true) })
-    if (action === 'start-checkout') return json({ url: await startCheckout(user, id) })
+    if (action === 'insight') return json({ insight: await insight(requestUser, body.mode, body.polish === true) })
+    if (action === 'start-checkout') return json({ url: await startCheckout(requestUser, id) })
     const result = transaction(() => {
+      const user = getActor(req)
+      requireThat(user.id === requestUser.id, 'Workspace changed in another tab. Reopen this page.', 409)
       switch (action) {
         case 'create': return { id: create(user, String(body.module), body) }
         case 'status':
@@ -431,6 +439,8 @@ export async function POST(req: NextRequest) {
         case 'assess-training': assessTraining(user, id, body); break
         case 'stock': adjustStock(user, id, body.amount, body.reason); break
         case 'qr': rotateQr(user, id); break
+        case 'save-custom-role': return { id: saveCustomRole(user, id, body) }
+        case 'assign-account-role': assignAccountRole(user, id, body.role); break
         case 'invite': {
           const account = provision(user, body, true)
           return { token: issueAccountLink(account, 'invite') }

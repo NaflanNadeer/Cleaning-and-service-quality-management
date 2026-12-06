@@ -4,7 +4,7 @@
 
 | Area | Implemented |
 | --- | --- |
-| Workspace access | Company registration, password sign-in, optional authenticator MFA, one-time invitation and operator-assisted and optional SMTP self-service recovery links, revocable sessions, one sign-in with per-company membership and workspace switching, owner-provisioned manager, multi-site supervisor, team leader, finance officer, inventory manager, quality assurance officer, auditor, employee and customer access and server-enforced tenant and assignment scopes |
+| Workspace access | Company registration, password sign-in, optional authenticator MFA, one-time invitation and operator-assisted and optional SMTP self-service recovery links, revocable sessions, one sign-in with per-company membership and workspace switching, owner-provisioned manager, multi-site supervisor, team leader, finance officer, inventory manager, quality assurance officer, auditor, employee and customer access and server-enforced tenant and assignment scopes, and owner-managed custom roles with module view, creation and eligible status permissions |
 | Company records | Customers, hierarchical locations, workforce, service catalogue, effective-dated contract amendments, signed agreement PDFs, configurable renewal notice and opt-in automatic renewal activation, shifts and attendance |
 | Service operations | Ad hoc work orders, daily and weekly recurrence with closure dates and operating weekdays, deduplication, typed and conditional checklist fields with immutable revisions, authenticated QR links with integrated camera scanning and private before/after photos, and encrypted per-device employee task downloads with overnight offline access and queued submissions with private photo evidence and supervisor reconciliation of cross-device evidence conflicts as supplemental records and on-device compression for large phone photos |
 | Quality and customers | Weighted inspection templates with critical failure override, independent reinspection, corrective actions, customer requests, elapsed or Qatar working-hours response and correction deadlines with seasonal hours and date closures, approved SLA exceptions and configurable site supervisor, management and owner escalation, contract quality targets, published location report snapshots and tenant-branded PDF downloads |
@@ -26,7 +26,7 @@ The current implementation uses Next.js and TypeScript with SQLite for local or 
 
 ## Remaining full-product scope
 
-- External identity providers and custom permission sets.
+- External identity providers.
 - Complete Arabic form and message translations, RTL coverage across all printed views, additional workforce languages.
 - Accounting-system synchronization.
 - Advanced analytics and full profitability accounting, WhatsApp and web-push automation.

@@ -1,4 +1,4 @@
-import { isDelegatedRole, rolePermissions, workspaceRole } from './roles'
+import { customPermissionSet, customStatuses, customWritable, isCustomRole, isDelegatedRole, rolePermissions, workspaceRole } from './roles'
 import { hourMinutes, serviceDeadline } from './service-hours'
 import { lineQuantities, purchaseLines, receiptLines, sortedLines, supplierCreditTotal, supplierRefundBalance, supplierRefunds, type InvoiceLine, type PurchaseLine, type ReceiptLine } from './purchasing'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -17,6 +17,62 @@ export class Rejected extends Error {
 export function requireThat(condition: unknown, message = 'This action is unavailable.', status = 400): asserts condition {
   if (!condition) throw new Rejected(message, status)
 }
+export function accountPermissions(user: Pick<Actor, 'tenant' | 'role' | 'scope'>) {
+  const role = workspaceRole(user)
+  if (!isCustomRole(role)) return rolePermissions(role)
+  const record = entry(user.tenant, role.slice(7))
+  if (record?.kind !== 'custom-roles' || record.status !== 'Active') return customPermissionSet('Unavailable role', [], [], [])
+  return customPermissionSet(record.title, JSON.parse(record.data.readable), JSON.parse(record.data.writable), JSON.parse(record.data.statuses))
+}
+
+export function saveCustomRole(user: Actor, id: string, input: Record<string, unknown>) {
+  requireThat(user.role === 'owner', 'Permission denied.', 403)
+  const { title, readable, writable, statuses } = input
+  requireThat(typeof title === 'string' && title.trim().length > 0 && title.trim().length <= 80, 'Enter a role name up to 80 characters.')
+  const status = input.status ?? 'Active'
+  requireThat(status === 'Active' || status === 'Archived', 'Choose a valid role status.')
+  const allowedRead = Object.keys(modules).filter(kind => kind !== 'field-reviews')
+  const checked = (values: unknown, allowed: string[]) => {
+    requireThat(Array.isArray(values) && values.length <= allowed.length &&
+      values.every(value => typeof value === 'string' && allowed.includes(value)), 'Choose valid module permissions.')
+    return [...new Set<string>(values)]
+  }
+  const read = checked(readable, allowedRead)
+  const write = checked(writable, customWritable.filter(kind => read.includes(kind)))
+  const editStatus = checked(statuses, customStatuses.filter(kind => read.includes(kind)))
+  requireThat(read.length > 0, 'Choose at least one module to view.')
+  const data = { readable: JSON.stringify(read), writable: JSON.stringify(write), statuses: JSON.stringify(editStatus) }
+  requireThat(!entries(user.tenant).some(row => row.kind === 'custom-roles' && row.id !== id &&
+    row.title.toLowerCase() === title.trim().toLowerCase()), 'This role name is already used.', 409)
+  const role = id ? accessible(user, id) : undefined
+  requireThat(!role || role.kind === 'custom-roles', 'Custom role unavailable.', 404)
+  if (role) db.prepare('UPDATE entries SET title=?, status=?, data=? WHERE tenant=? AND id=?')
+    .run(title.trim(), status, JSON.stringify(data), user.tenant, role.id)
+  const roleId = role?.id ?? add(user.tenant, 'custom-roles', title.trim(), status, data)
+  audit(user.tenant, user.id, 'account:custom-role-saved', roleId)
+  return roleId
+}
+
+export function assignAccountRole(user: Actor, id: string, role: unknown) {
+  requireThat(user.role === 'owner', 'Permission denied.', 403)
+  const account = db.prepare("SELECT scope FROM accounts WHERE tenant=? AND id=? AND role='manager' AND active=1").get(user.tenant, id)
+  requireThat(account && (account.scope === '' || String(account.scope).startsWith('role:')), 'Choose an active workspace manager or delegated account.', 404)
+  const scope = role === 'manager' ? '' : 'role:' + assignableRole(user, role)
+  db.prepare('UPDATE accounts SET scope=? WHERE tenant=? AND id=?').run(scope, user.tenant, id)
+  audit(user.tenant, user.id, 'account:role-updated', id)
+}
+
+function assignableRole(user: Actor, role: unknown) {
+  if (isDelegatedRole(role)) {
+    requireThat(role !== 'team-leader', 'Assign team leaders through a scoped invitation.')
+    return role
+  }
+  requireThat(isCustomRole(role), 'Invalid role.')
+  const record = entry(user.tenant, role.slice(7))
+  requireThat(record?.kind === 'custom-roles' && record.status === 'Active', 'Custom role unavailable.', 404)
+  return role
+}
+
 export function isManager(user: Actor) {
   return user.role === 'owner' || (user.role === 'manager' && !user.scope)
 }
@@ -36,7 +92,8 @@ function withinSite(user: Actor, siteId: string | undefined) {
   }
   return false
 }
-export function visible(user: Actor, row: Entry) {
+export function visible(user: Actor, row: Entry, permission = accountPermissions(user)) {
+  if (row.kind === 'custom-roles') return user.role === 'owner'
   if (isManager(user)) return true
   const role = workspaceRole(user)
   if (role === 'team-leader') {
@@ -50,7 +107,6 @@ export function visible(user: Actor, row: Entry) {
     return row.kind === 'sites' && entries(user.tenant).some(item =>
       (item.kind === 'work' || item.kind === 'shifts') && item.data.site === row.id && onTeam(item.data.employee))
   }
-  const permission = rolePermissions(role)
   if (permission) return permission.readable.includes(row.kind) && (row.kind !== 'safety-documents' || row.status === 'Active')
   if (isSiteSupervisor(user)) {
     if (row.kind === 'sites') return withinSite(user, row.id)
@@ -171,7 +227,7 @@ function slaDeadline(tenant: string, data: Entry['data'], contract: Entry | unde
 }
 
 export function create(user: Actor, kind: string, input: Record<string, unknown>) {
-  requireThat(isManager(user) || rolePermissions(workspaceRole(user))?.writable.includes(kind) || (isSiteSupervisor(user) && ['inspections', 'corrections', 'requests'].includes(kind)) || (user.role === 'customer' && kind === 'requests'), 'Permission denied.', 403)
+  requireThat(isManager(user) || accountPermissions(user)?.writable.includes(kind) || (isSiteSupervisor(user) && ['inspections', 'corrections', 'requests'].includes(kind)) || (user.role === 'customer' && kind === 'requests'), 'Permission denied.', 403)
   requireThat(Object.hasOwn(modules, kind), 'Unknown module.')
   requireThat(!['stock-movement','purchase-receipts','purchase-returns','supplier-invoices','field-reviews'].includes(kind), 'This record is generated by its source workflow.')
   const module = modules[kind]
@@ -343,7 +399,7 @@ export function transition(user: Actor, id: string, target: unknown, input: Reco
   const manager = isManager(user)
   const supervisor = isSiteSupervisor(user)
   const role = workspaceRole(user)
-  const permission = rolePermissions(role)
+  const permission = accountPermissions(user)
   if (permission) requireThat(permission.statuses.includes(row.kind), 'Permission denied.', 403)
   if (supervisor) requireThat(['corrections', 'requests'].includes(row.kind), 'Permission denied.', 403)
   const next = typeof target === 'string' ? target : ''
@@ -354,6 +410,7 @@ export function transition(user: Actor, id: string, target: unknown, input: Reco
     shifts: { Scheduled: ['Checked in', ...(manager ? ['Absent'] : [])], 'Checked in': ['Checked out'] },
     corrections: { Open: ['Ready for review'], 'Ready for review': manager || supervisor || role === 'quality-officer' ? ['Verified', 'Open'] : [] },
     'field-reviews': {},
+    'custom-roles': {},
     contracts: manager ? { Draft: ['Active', 'Cancelled'], Active: ['Expired'] } : {},
     requests: manager || supervisor ? { Open: ['In review'], 'In review': ['Resolved'] } : {},
     training: manager ? { Assigned: ['Completed'] } : {},
@@ -530,7 +587,8 @@ export function provision(user: Actor, input: Record<string, unknown>, invite = 
   const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : ''
   const password = input.password
   const role = input.role
-  const delegated = isDelegatedRole(role)
+  const custom = isCustomRole(role) ? assignableRole(user, role) : undefined
+  const delegated = isDelegatedRole(role) || !!custom
   const storedRole = role === 'supervisor' || delegated ? 'manager' : role
   const scope = typeof input.scope === 'string' ? input.scope : ''
   requireThat(delegated || ['manager', 'supervisor', 'employee', 'customer'].some(value => value === role), 'Invalid role.')
