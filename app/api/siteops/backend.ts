@@ -1,3 +1,4 @@
+import { availableOperationalReports, isOperationalReport, operationalReportRows } from '../../../lib/operational-reports'
 import { notify } from '../../../lib/notifications'
 import { clearIdentitySessions, createWorkspace, identities, identityFor, memberships } from '../../../lib/workspaces'
 import { deliverySettings, updateDelivery } from '../../../lib/notification-email'
@@ -45,6 +46,12 @@ function csv(value: string | number) {
   if (typeof value === 'number') return String(value)
   const safe = /^[\s]*[=+@\-\t\r]/.test(value) ? "'" + value : value
   return '"' + safe.replaceAll('"', '""') + '"'
+}
+
+function reportDate(value: string | null): value is string {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const parsed = new Date(value + 'T00:00:00Z')
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
 }
 
 export async function GET(req: NextRequest) {
@@ -103,6 +110,20 @@ export async function GET(req: NextRequest) {
           })),
       }
       return json(download)
+    }
+    const operationalReports = availableOperationalReports(workspaceRole(user), permissions?.readable)
+    if (query.has('operational-report')) {
+      const report = query.get('operational-report')
+      const from = query.get('from')
+      const through = query.get('through')
+      requireThat(isOperationalReport(report), 'Choose a valid operational report.')
+      requireThat(operationalReports.includes(report), 'Permission denied.', 403)
+      requireThat(reportDate(from) && reportDate(through) && from <= through, 'Choose a valid reporting period.')
+      const values = operationalReportRows(report, rows, from, through, new Date().toISOString())
+      return new Response(values.map(line => line.map(csv).join(',')).join('\r\n'), { headers: {
+        'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="siteops-' + report + '.csv"',
+        'Cache-Control': 'private, no-store',
+      } })
     }
     if (query.has('contract-report')) {
       requireThat(isManager(user) || workspaceRole(user) === 'finance-officer', 'Permission denied.', 403)
@@ -169,7 +190,7 @@ export async function GET(req: NextRequest) {
         }
         return { ...row, data: locationToken && isManager(user) ? { ...data, hasQr: 'true' } : data }
       }),
-      permissions: customRole ? permissions : undefined,
+      operationalReports, permissions: customRole ? permissions : undefined,
       accounts, events, scopedSite, notificationSettings: user.demo ? undefined : deliverySettings(user.id), aiPolish: isManager(user) && !!process.env.SITEOPS_OPENAI_KEY && !user.demo,
       billing: (user.role === 'owner' || workspaceRole(user) === 'finance-officer') && !user.demo ? { checkout: user.role === 'owner' && checkoutEnabled(), invoices: db.prepare('SELECT id,plan,amount_minor AS amount,period,paid,reference FROM invoices WHERE tenant=? ORDER BY period DESC LIMIT 100').all(user.tenant) } : undefined, notifications: customRole ? [] : db.prepare('SELECT event_key AS id,message,created,read FROM notifications WHERE account=? ORDER BY created DESC LIMIT 40').all(user.id), subscription: isManager(user) ? subscription(user.tenant, user.demo) : undefined,
     })
@@ -437,7 +458,7 @@ export async function POST(req: NextRequest) {
         case 'purchase-return': return { id: recordPurchaseReturn(user, id, body) }
         case 'purchase-receipt': return { id: recordReceipt(user, id, body) }
         case 'assess-training': assessTraining(user, id, body); break
-        case 'stock': adjustStock(user, id, body.amount, body.reason); break
+        case 'stock': adjustStock(user, id, body.amount, body.reason, body.movement); break
         case 'qr': rotateQr(user, id); break
         case 'save-custom-role': return { id: saveCustomRole(user, id, body) }
         case 'assign-account-role': assignAccountRole(user, id, body.role); break

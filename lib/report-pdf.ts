@@ -8,8 +8,8 @@ export async function serviceReportPdf(report: Entry, company: string, language:
   const latinArabicFont = await font()
   const arabic = language === 'ar'
   const labels = arabic
-    ? { title: 'تقرير أداء الخدمة', location: 'موقع الخدمة', from: 'بداية الفترة', to: 'نهاية الفترة', scheduled: 'الأعمال المجدولة', completed: 'الأعمال المكتملة', inspections: 'عمليات التفتيش', average: 'متوسط الجودة', footer: 'تقرير منشور من سايت أوبس' }
-    : { title: 'Service performance report', location: 'Service location', from: 'Period starts', to: 'Period ends', scheduled: 'Work scheduled', completed: 'Work completed', inspections: 'Inspections', average: 'Average quality', footer: 'Published through SiteOps by Saqrih' }
+    ? { title: 'تقرير أداء الخدمة', location: 'موقع الخدمة', from: 'بداية الفترة', to: 'نهاية الفترة', scheduled: 'الأعمال المجدولة', completed: 'الأعمال المكتملة', inspections: 'عمليات التفتيش', average: 'متوسط الجودة', slaMet: 'المواعيد الملتزم بها', slaMissed: 'المواعيد الفائتة', slaExceptions: 'الاستثناءات المعتمدة', slaPending: 'المواعيد قيد الانتظار', footer: 'تقرير منشور من سايت أوبس' }
+    : { title: 'Service performance report', location: 'Service location', from: 'Period starts', to: 'Period ends', scheduled: 'Work scheduled', completed: 'Work completed', inspections: 'Inspections', average: 'Average quality', slaMet: 'SLA deadlines met', slaMissed: 'SLA deadlines missed', slaExceptions: 'Approved SLA exceptions', slaPending: 'SLA deadlines pending', footer: 'Published through SiteOps by Saqrih' }
   const number = new Intl.NumberFormat('en-QA')
   const date = arabic ? new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' })
     : new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Qatar', dateStyle: 'medium' })
@@ -56,6 +56,9 @@ export async function serviceReportPdf(report: Entry, company: string, language:
     [labels.inspections, number.format(Number(report.data.inspections))],
     [labels.average, report.data.average === '—' ? '—' : number.format(Number(report.data.average.replace('%', ''))) + '%'],
   ]
+  if (report.data.slaMet !== undefined) {
+    for (const key of ['slaMet', 'slaMissed', 'slaExceptions', 'slaPending'] as const) metrics.push([labels[key], number.format(Number(report.data[key]))])
+  }
   const boxWidth = (width - 98) / 2
   for (const [index, [label, value]] of metrics.entries()) {
     const column = arabic ? 1 - index % 2 : index % 2
@@ -68,7 +71,7 @@ export async function serviceReportPdf(report: Entry, company: string, language:
     text(value, x + 12, y + 28, boxWidth - 24)
   }
   document.fillColor('#4b6559').fontSize(9)
-  text(labels.footer, 42, 493, width - 84)
+  text(labels.footer, 42, 277 + Math.ceil(metrics.length / 2) * 72, width - 84)
   document.end()
   return output
 }

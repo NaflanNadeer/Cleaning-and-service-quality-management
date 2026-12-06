@@ -1,3 +1,4 @@
+import { slaResult } from './operational-reports'
 import { customPermissionSet, customStatuses, customWritable, isCustomRole, isDelegatedRole, rolePermissions, workspaceRole } from './roles'
 import { hourMinutes, serviceDeadline } from './service-hours'
 import { lineQuantities, purchaseLines, receiptLines, sortedLines, supplierCreditTotal, supplierRefundBalance, supplierRefunds, type InvoiceLine, type PurchaseLine, type ReceiptLine } from './purchasing'
@@ -5,7 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { add, audit, db, entries, entry, transaction, update } from './db'
 import { checklistFields, checklistVisibility, validChecklistField } from './checklists'
 import { inspectionCriteria, modules, qatarDate, type Entry } from './catalog'
-import { contractMetrics, minorUnits } from './contract-metrics'
+import { contractMetrics, minorUnits, qatarDay } from './contract-metrics'
 import { notify } from './notifications'
 import { subscription } from './subscriptions'
 import { addMembership, identities } from './workspaces'
@@ -516,14 +517,15 @@ export function generate(user: Actor, recordAudit = true) {
   if (recordAudit || count) audit(user.tenant, user.id, 'schedule:generate:' + count, '')
   return count
 }
-export function adjustStock(user: Actor, id: string, amount: unknown, reason: unknown) {
+export function adjustStock(user: Actor, id: string, amount: unknown, reason: unknown, movement: unknown = 'adjustment') {
   requireThat(isManager(user) || workspaceRole(user) === 'inventory-manager', 'Permission denied.', 403)
   const row = accessible(user, id)
   requireThat(row.kind === 'inventory' && typeof amount === 'number' && Number.isSafeInteger(amount) && amount !== 0 && Math.abs(amount) <= 1_000_000, 'Enter a valid stock adjustment.')
   requireThat(typeof reason === 'string' && reason.trim().length > 0 && reason.length <= 250, 'Enter a reason.')
+  requireThat(movement === 'adjustment' || (movement === 'consumption' && amount < 0), 'Consumption must reduce stock.')
   const quantity = Number(row.data.quantity) + amount
   requireThat(quantity >= 0, 'Stock cannot go below zero.')
-  add(user.tenant, 'stock-movement', row.title, 'Recorded', { item: id, amount: String(amount), reason: reason.trim() })
+  add(user.tenant, 'stock-movement', row.title, 'Recorded', { item: id, amount: String(amount), reason: reason.trim(), movement })
   row.data.quantity = String(quantity)
   row.status = quantity <= Number(row.data.minimum) ? 'Low stock' : 'In stock'
   update(user.tenant, row)
@@ -642,10 +644,18 @@ export function publishReport(user: Actor, input: Record<string, unknown>) {
   const inspections = rows.filter(row => row.kind === 'inspections' && workIds.has(row.data.work))
   const scores = inspections.map(row => Number(row.data.score))
   const average = scores.length ? Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length) + '%' : '—'
+  const sla = { Met: 0, Breached: 0, Overdue: 0, Exception: 0, Pending: 0 }
+  const now = new Date().toISOString()
+  for (const row of rows) {
+    if (!['requests', 'corrections'].includes(row.kind) || row.data.site !== site || !row.data.slaDueAt) continue
+    const day = qatarDay(row.data.slaDueAt)
+    if (day >= start && day <= end) sla[slaResult(row, now)]++
+  }
   const id = add(user.tenant, 'service-reports', location.title + ' · Service summary', 'Published', {
     site, customer: location.data.customer, location: location.title, publisher: user.name, start, end,
     scheduled: String(work.length), completed: String(work.filter(row => row.status === 'Completed').length),
-    average, inspections: String(inspections.length),
+    average, inspections: String(inspections.length), slaMet: String(sla.Met),
+    slaMissed: String(sla.Breached + sla.Overdue), slaExceptions: String(sla.Exception), slaPending: String(sla.Pending),
   })
   notify(user.tenant, { role: 'customer', scope: location.data.customer }, 'report:' + id, 'A new service report is available for ' + location.title + '.')
   audit(user.tenant, user.id, 'report:publish', id)

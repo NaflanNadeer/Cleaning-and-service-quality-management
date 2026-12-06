@@ -2,6 +2,7 @@
 
 import PurchaseLineInputs from './purchase-lines'
 import { lineQuantities, purchaseLines, receiptLines, supplierCreditTotal, supplierRefundBalance, supplierRefunds } from '../lib/purchasing'
+import { operationalReportLabels, type OperationalReport } from '../lib/operational-reports'
 import { customStatuses, customWritable, delegatedRoles, rolePermissions, type WorkspacePermissions } from '../lib/roles'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, Building2, CalendarDays, CalendarRange, ChartNoAxesCombined, Check, ChevronDown, CircleCheck, ClipboardCheck, ClipboardList, Clock3, FileCheck2, GraduationCap, LayoutGrid, LogOut, MapPin, Menu, Package, Plus, QrCode, Search, Settings, Shield, Sparkles, TriangleAlert, UsersRound, Wallet, Wrench, X, MessageSquare, ListChecks, LocateFixed, Layers3 } from 'lucide-react'
@@ -22,6 +23,7 @@ type Snapshot = {
   entries: Entry[]
   accounts: { id: string; email: string; role: string; active: number; pending: number; assignable: boolean }[]
   permissions?: WorkspacePermissions
+  operationalReports?: OperationalReport[]
   events: { action: string; entry: string; at: string }[]
   notifications: { id: string; message: string; created: string; read: number }[]
   billing?: { checkout: boolean; invoices: { id: string; plan: string; amount: number; period: string; paid: string | null }[] }
@@ -30,6 +32,16 @@ type Snapshot = {
   scopedSite?: string
   subscription?: { plan: string; monthlyQar: number; sites: number; employees: number; trial: boolean; trialEnd: number | null }
 }
+function OperationalExportForm({ reports, today }: { reports: OperationalReport[]; today: string }) {
+  const firstDay = new Date(Date.parse(today) - 29 * 86_400_000).toISOString().slice(0, 10)
+  return <form className="form" method="get" action={endpoint}>
+    <label>Report<select name="operational-report" required>{reports.map(report => <option key={report} value={report}>{operationalReportLabels[report]}</option>)}</select></label>
+    <label>From<input name="from" type="date" required defaultValue={firstDay} /></label>
+    <label>Through<input name="through" type="date" required defaultValue={today} /></label>
+    <button className="button primary"><ArrowDownToLine size={17} />Download CSV</button>
+  </form>
+}
+
 function CustomRoleForm({ role, busy, onSave }: { role?: Entry; busy: boolean; onSave: (fields: Record<string, unknown>) => void }) {
   const [readable, setReadable] = useState<string[]>(role ? JSON.parse(role.data.readable) : [])
   const writable: string[] = role ? JSON.parse(role.data.writable) : []
@@ -65,7 +77,7 @@ type Insight = {
 type Payload = Record<string, unknown> | FormData
 const endpoint = '/api/siteops'
 const formValues = (form: HTMLFormElement) => Object.fromEntries(new FormData(form))
-const label = (key: string) => modules[key]?.label ?? ({ overview: 'Overview', reports: 'Reports', 'service-reports': 'Service reports', intelligence: 'Operations intelligence', settings: 'Settings' }[key] || key)
+const label = (key: string) => modules[key]?.label ?? ({ overview: 'Overview', reports: 'Reports', 'operational-reports': 'Operational exports', 'service-reports': 'Service reports', intelligence: 'Operations intelligence', settings: 'Settings' }[key] || key)
 const formatDate = (date: string, locale: Locale) => new Intl.DateTimeFormat(locale === 'ar' ? 'ar-QA' : 'en-GB', { timeZone: 'Asia/Qatar', month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(date))
 const formatCurrency = (amount: number, locale: Locale) => new Intl.NumberFormat(locale === 'ar' ? 'ar-QA' : 'en-QA', { style: 'currency', currency: 'QAR' }).format(amount)
 class ApiError extends Error {
@@ -346,7 +358,9 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   const canReview = manager || supervisor || user.role === 'quality-officer'
   const canResolveRequests = manager || supervisor
   const canEditWork = manager || user.role === 'employee'
-  const allowed = manager ? undefined : permissions ? permissions.pages : supervisor ? ['overview', 'work', 'sites', 'workforce', 'field-reviews', 'inspection-templates', 'inspections', 'corrections', 'requests', 'safety-documents'] : user.role === 'customer' ? ['overview', 'sites', 'requests', 'service-reports'] : ['overview', 'work', 'sites', 'shifts', 'corrections', 'training', 'safety-documents']
+  const rolePages = manager ? undefined : permissions ? permissions.pages : supervisor ? ['overview', 'work', 'sites', 'workforce', 'field-reviews', 'inspection-templates', 'inspections', 'corrections', 'requests', 'safety-documents'] : user.role === 'customer' ? ['overview', 'sites', 'requests', 'service-reports'] : ['overview', 'work', 'sites', 'shifts', 'corrections', 'training', 'safety-documents']
+  const exports = snapshot.operationalReports ?? []
+  const allowed = rolePages && (exports.length ? [...rolePages, 'operational-reports'] : rolePages)
   const current = allowed && !allowed.includes(page) ? 'overview' : page
   const module = modules[current]
   const work = rows('work')
@@ -498,7 +512,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         <button className="button secondary" disabled={busy}>Create amendment draft</button>
       </form>}
       {manager && row.kind === 'checklists' && row.status === 'Published' && <form className="form action-form" onSubmit={event => { event.preventDefault(); const values = formValues(event.currentTarget); void run({ action: 'revise-checklist', id: row.id, items: values.items }, result => { if (typeof result.id === 'string') setSelected(result.id) }, 'Checklist version saved.') }}><label>Revise checklist items<textarea name="items" required maxLength={4000} defaultValue={row.data.items} /></label><button className="button secondary" disabled={busy}>Publish new version</button></form>}
-      {(manager || inventoryManager) && row.kind === 'inventory' && <form className="form action-form" onSubmit={event => { event.preventDefault(); const values = formValues(event.currentTarget); void run({ action: 'stock', id: row.id, amount: Number(values.units), reason: values.reason }) }}><label>Quantity adjustment<input required type="number" name="units" placeholder="e.g. −3 or 10" /></label><label>Reason<input required name="reason" maxLength={250} /></label><button className="button primary" disabled={busy}>Record movement</button></form>}
+      {(manager || inventoryManager) && row.kind === 'inventory' && <form className="form action-form" onSubmit={event => { event.preventDefault(); const values = formValues(event.currentTarget); void run({ action: 'stock', id: row.id, amount: Number(values.units), reason: values.reason, movement: values.movement }) }}><label>Quantity adjustment<input required type="number" name="units" placeholder="e.g. −3 or 10" /></label><label>Movement type<select name="movement"><option value="adjustment">Adjustment</option><option value="consumption">Consumption</option></select></label><label>Reason<input required name="reason" maxLength={250} /></label><button className="button primary" disabled={busy}>Record movement</button></form>}
       {slaResult && <div className="action-form"><h3>Contract SLA · {slaResult}</h3>
         <p>{row.data.slaClock ? row.data.slaClock + ' · ' : ''}Deadline {new Intl.DateTimeFormat(locale === 'ar' ? 'ar-QA' : 'en-GB', { timeZone: 'Asia/Qatar', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(row.data.slaDueAt))}</p>
         {row.data.slaException && <p>{row.data.slaException}</p>}
@@ -686,12 +700,15 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         {module && <><div className="page-heading"><div><div className="eyebrow"><i /> {sections.find(section => section.keys.includes(current))?.title.toUpperCase()}</div><h1>{t(module.label)}</h1><p>{t(module.description)}</p></div><div className="heading-actions">{current === 'schedules' && manager && <button className="button secondary" disabled={busy} onClick={() => void run({ action: 'generate' }, result => setNotice(result.count + ' work orders generated.'), '')}><CalendarRange size={17} /> Generate work orders</button>}{current === 'work' && <button className="button secondary" onClick={() => open('scan-location')}><QrCode size={17} /> Scan location</button>}{current === 'training' && manager && <button className="button secondary" onClick={() => open('training-batch')}>Assign to multiple employees</button>}{canCreate && <button className="button primary" onClick={() => open(current)}><Plus size={18} /> New {t(module.singular)}</button>}</div></div>
           <section className="panel table-panel"><div className="toolbar"><div className="search"><Search size={17} /><input aria-label={'Search ' + module.label} placeholder={'Search ' + module.label.toLowerCase() + '…'} value={search} onChange={event => setSearch(event.target.value)} /></div><select aria-label="Filter by status" value={status} onChange={event => setStatus(event.target.value)}><option value="">{t('All statuses')}</option>{module.states.map(value => <option key={value} value={value}>{t(value)}</option>)}</select>{siteFilter && <button className="button secondary" onClick={() => setSiteFilter('')}><MapPin size={15} />{named(siteFilter)} <X size={14} /></button>}</div>{table(shown, current === 'work')}</section>
         </>}
+        {current === 'operational-reports' && exports.length > 0 && <><div className="page-heading">
+          <div><h1>Operational exports</h1><p>Download records for a selected period.</p></div>
+        </div><section className="panel operator-form"><OperationalExportForm reports={exports} today={today} /></section></>}
         {current === 'reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> MANAGEMENT</div><h1>{t('Reports')}</h1><p>Review operational activity and recorded contract costs.</p></div><div className="heading-actions"><button className="button secondary" onClick={() => window.print()}>{t('Print report')}</button>{manager && <a className="button primary" href={endpoint + '?csv'}><ArrowDownToLine size={17} /> Download service CSV</a>}{(manager || user.role === 'finance-officer') && <a className="button secondary" href={endpoint + '?contract-report=renewals'}><ArrowDownToLine size={17} /> Download renewal CSV</a>}</div></div><section className="panel"><div className="panel-heading"><div><h2>{t('Service delivery')}</h2><p>{t('Scheduled and completed work orders')}</p></div><select value={period} aria-label="Reporting period" onChange={event => setPeriod(Number(event.target.value))}><option value={7}>{t('Last 7 days')}</option><option value={14}>{t('Last 14 days')}</option></select></div>{reportChart()}<div className="legend"><span><i /> Scheduled</span><span><i /> Completed</span></div></section><section className="panel table-panel"><div className="panel-heading"><div><h2>{t('Contract values and costs')}</h2><p>Monthly scheduled revenue less recorded costs. The estimate is shown for months covered by the full contract term.</p></div><label>Month <input type="month" value={reportMonth} onChange={event => { if (event.target.value) setReportMonth(event.target.value) }} /></label>{(manager || user.role === 'finance-officer') && <a className="button secondary" href={endpoint + '?contract-report=contribution&month=' + encodeURIComponent(reportMonth)}><ArrowDownToLine size={17} /> Download contribution CSV</a>}</div><div className="table-scroll"><table><thead><tr><th>{t('Contract')}</th><th>{t('Monthly value')}</th><th>{t('Recorded costs')}</th><th>Estimated contribution</th><th>Completed on time</th><th>{t('Renewal')}</th></tr></thead><tbody>{rows('contracts').map(contract => {
           const metrics = contractMetrics(contract, entries, reportMonth, today)
           const percentage = metrics.scheduled ? Math.round(100 * metrics.onTime / metrics.scheduled) + '% · Target ' + contract.data.target + '%' : '—'
           return <tr key={contract.id}><td>{contract.title}</td><td>{currency(toMinor(contract.data.amount) / 100)}</td><td>{currency(metrics.costs / 100)}</td><td>{metrics.contribution === null ? '—' : currency(metrics.contribution / 100)}</td><td>{percentage}</td><td>{displayDate(contract.data.end)}</td></tr>
         })}</tbody></table></div>{!rows('contracts').length && <div className="empty">Add a contract to see financial records.</div>}</section></>}
-        {current === 'service-reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> SERVICE PERFORMANCE</div><h1>{t('Service reports')}</h1><p>{t('Published service summaries for customer locations.')}</p></div>{manager && <button className="button primary" onClick={() => open('publish-report')}><Plus size={18} /> Publish report</button>}</div><section className="panel table-panel">{rows('service-reports').length ? <div className="table-scroll"><table><thead><tr><th>{t('Location')}</th><th>{t('Period')}</th><th>{t('Work completed')}</th><th>Inspections</th><th>{t('Quality score')}</th><th>{t('Download')}</th></tr></thead><tbody>{rows('service-reports').map(report => <tr key={report.id}><td>{report.data.location}</td><td>{displayDate(report.data.start)} – {displayDate(report.data.end)}</td><td>{report.data.completed} / {report.data.scheduled}</td><td>{report.data.inspections}</td><td>{report.data.average}</td><td><a className="button secondary" href={endpoint + '?report-pdf=' + encodeURIComponent(report.id) + '&language=' + locale}><ArrowDownToLine size={15} /> PDF</a></td></tr>)}</tbody></table></div> : <div className="empty"><FileCheck2 size={26} /><strong>{t('No published reports')}</strong></div>}</section></>}
+        {current === 'service-reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> SERVICE PERFORMANCE</div><h1>{t('Service reports')}</h1><p>{t('Published service summaries for customer locations.')}</p></div>{manager && <button className="button primary" onClick={() => open('publish-report')}><Plus size={18} /> Publish report</button>}</div><section className="panel table-panel">{rows('service-reports').length ? <div className="table-scroll"><table><thead><tr><th>{t('Location')}</th><th>{t('Period')}</th><th>{t('Work completed')}</th><th>Inspections</th><th>{t('Quality score')}</th><th>{t('SLA compliance')}</th><th>{t('Download')}</th></tr></thead><tbody>{rows('service-reports').map(report => <tr key={report.id}><td>{report.data.location}</td><td>{displayDate(report.data.start)} – {displayDate(report.data.end)}</td><td>{report.data.completed} / {report.data.scheduled}</td><td>{report.data.inspections}</td><td>{report.data.average}</td><td>{report.data.slaMet === undefined ? '—' : t('Met') + ' ' + report.data.slaMet + ' · ' + t('Missed') + ' ' + report.data.slaMissed}</td><td><a className="button secondary" href={endpoint + '?report-pdf=' + encodeURIComponent(report.id) + '&language=' + locale}><ArrowDownToLine size={15} /> PDF</a></td></tr>)}</tbody></table></div> : <div className="empty"><FileCheck2 size={26} /><strong>{t('No published reports')}</strong></div>}</section></>}
         {current === 'intelligence' && <><div className="page-heading"><div><div className="eyebrow"><i /> MANAGEMENT</div><h1>Operations intelligence</h1><p>Analyze actual workload, service quality and stock levels across your locations.</p></div></div>
           {subscription?.plan === 'Business' ? <section className="panel operator-form"><h2>Run an analysis</h2><form className="form" onSubmit={event => {
             event.preventDefault()

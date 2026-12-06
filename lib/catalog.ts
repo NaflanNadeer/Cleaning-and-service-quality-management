@@ -54,7 +54,7 @@ export const sections = [
   { title: 'Workspace', keys: ['overview', 'work', 'sites', 'customers', 'workforce', 'shifts', 'contracts', 'services'] },
   { title: 'Service quality', keys: ['checklists', 'schedules', 'closures', 'seasonal-hours', 'field-reviews', 'inspection-templates', 'inspections', 'corrections', 'requests'] },
   { title: 'Resources', keys: ['inventory', 'stock-movement', 'suppliers', 'purchase-orders', 'purchase-receipts', 'purchase-returns', 'supplier-invoices', 'assets', 'maintenance', 'safety', 'safety-documents', 'training', 'costs'] },
-  { title: 'Management', keys: ['reports', 'service-reports', 'intelligence', 'settings'] },
+  { title: 'Management', keys: ['reports', 'operational-reports', 'service-reports', 'intelligence', 'settings'] },
 ]
 export type Entry = { id: string; kind: string; title: string; status: string; data: Record<string, string>; created: string }
 export const qatarDate = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
