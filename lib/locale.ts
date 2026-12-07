@@ -1,6 +1,8 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "Share via WhatsApp": "مشاركة عبر واتساب",
+  "A service report is available for {period}. Sign in to SiteOps to view it.": "يتوفر تقرير خدمة للفترة {period}. سجّل الدخول إلى SiteOps لعرضه.",
   "Open record": "فتح السجل",
   "Open {record}": "فتح {record}",
   "{percentage} · Target {target}": "{percentage} · المستهدف {target}",
@@ -712,6 +714,10 @@ const arabicNotificationPrefixes: Record<string, string> = {
   "Work assigned: ": "عمل مسند: ",
   "Overdue work order: ": "أمر عمل متأخر: ",
   "Overdue corrective action: ": "إجراء تصحيحي متأخر: ",
+  "Failed inspection: ": "فشل التفتيش: ",
+  "Training expiry date: ": "تاريخ انتهاء صلاحية التدريب: ",
+  "Low inventory: ": "انخفاض المخزون: ",
+  "Subscription renewal due ": "موعد تجديد الاشتراك ",
   "Upcoming shift: ": "مناوبة قادمة: ",
   "Contract response deadline breached: ": "تم تجاوز مهلة الاستجابة للعقد: ",
   "Unresolved SLA breach escalated: ": "تم تصعيد الإخلال غير المعالج باتفاقية مستوى الخدمة: ",

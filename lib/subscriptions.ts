@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { qatarDay } from './contract-metrics'
 import { audit, db } from './db'
+import { notify } from './notifications'
 
 export const plans = {
   Starter: { monthlyQar: 149, sites: 5, employees: 15 },
@@ -43,5 +44,15 @@ export function issueMonthlyInvoice(tenant: string, period: string, plan: Plan, 
 export function runRecurringBilling(tenant: string) {
   if (!db.prepare('SELECT 1 FROM recurring_billing WHERE tenant=? AND enabled=1').get(tenant)) return
   const current = subscription(tenant, 0)
-  if (!current.trial) issueMonthlyInvoice(tenant, qatarDay(new Date().toISOString()).slice(0, 7), current.plan, 'scheduler')
+  const today = qatarDay(new Date().toISOString())
+  if (!current.trial) issueMonthlyInvoice(tenant, today.slice(0, 7), current.plan, 'scheduler')
+  const renewal = new Date(today + 'T00:00:00Z')
+  renewal.setUTCMonth(renewal.getUTCMonth() + 1, 1)
+  const trialEnd = current.trialEnd ? qatarDay(new Date(current.trialEnd).toISOString()) : undefined
+  const date = current.trial ? trialEnd : renewal.toISOString().slice(0, 10)
+  const noticeEnd = new Date(today + 'T00:00:00Z')
+  noticeEnd.setUTCDate(noticeEnd.getUTCDate() + 7)
+  if (date && date >= today && date <= noticeEnd.toISOString().slice(0, 10)) {
+    notify(tenant, { role: 'ownership' }, 'subscription-renewal:' + date, 'Subscription renewal due ' + date)
+  }
 }

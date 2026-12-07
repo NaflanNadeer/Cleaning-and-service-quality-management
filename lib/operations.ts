@@ -407,6 +407,11 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
     update(user.tenant, correction)
     audit(user.tenant, user.id, 'correction:reinspected', correction.id)
   }
+  if (kind === 'inspections' && status === 'Failed') {
+    const message = 'Failed inspection: ' + title
+    notifySiteSupervisors(user.tenant, data.site, 'inspection-failed:' + id, message)
+    notify(user.tenant, { role: 'management' }, 'inspection-failed:' + id, message)
+  }
   if (kind === 'inspections' && status === 'Failed' && !data.reinspection) {
     const details = { inspection: id, site: data.site, employee: data.employee, date: nextDay(qatarDate(), 1), notes: data.notes }
     const contract = applicableContract(user.tenant, data.site)
@@ -417,7 +422,11 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
   if (data.employee && ['work', 'shifts', 'corrections', 'training'].includes(kind)) {
     notify(user.tenant, { role: 'employee', scope: data.employee }, 'assign:' + id, 'New ' + module.singular + ': ' + title)
   }
-  if (kind === 'requests') notify(user.tenant, { role: 'management' }, 'request:' + id, 'New ' + data.priority.toLowerCase() + ' service request: ' + title)
+  if (kind === 'requests') {
+    const message = 'New ' + data.priority.toLowerCase() + ' service request: ' + title
+    notify(user.tenant, { role: 'management' }, 'request:' + id, message)
+    if (data.priority === 'Urgent') notifySiteSupervisors(user.tenant, data.site, 'request:' + id, message)
+  }
   audit(user.tenant, user.id, 'create:' + kind, id)
   return id
 }
@@ -741,9 +750,15 @@ export function notifyUpcomingAndOverdue(user: Actor) {
   const rows = entries(user.tenant)
   for (const row of rows) {
     const date = row.data.date
-    if (row.kind === 'training' && row.status === 'Completed' && row.data.renewAfterDays && !row.data.successor &&
-      date <= nextDay(today, 14) && entry(user.tenant, row.data.employee)?.status === 'Active') {
-      renewCertification(user, row, today)
+    if (row.kind === 'training' && row.status === 'Completed' && !row.data.successor && date && date <= nextDay(today, 14)) {
+      const employee = entry(user.tenant, row.data.employee)
+      if (employee?.status === 'Active') {
+        const key = 'training-expiry:' + row.id + ':' + date
+        const message = 'Training expiry date: ' + date + ' · ' + row.title
+        notify(user.tenant, { role: 'employee', scope: employee.id }, key, message)
+        if (employee.data.site) notifySiteSupervisors(user.tenant, employee.data.site, key, message)
+        if (row.data.renewAfterDays) renewCertification(user, row, today)
+      }
     }
     if (row.data.slaDueAt && !row.data.slaCompletedAt && !row.data.slaException &&
       row.data.slaDueAt < now) {
@@ -790,11 +805,20 @@ export function notifyUpcomingAndOverdue(user: Actor) {
         notify(user.tenant, { role: 'management' }, 'contract-renewal-active:' + row.id, 'Contract renewal activated: ' + row.title)
       }
     }
+    if (row.kind === 'inventory' && row.status === 'Low stock') {
+      notify(user.tenant, { role: 'inventory-management' }, 'inventory-low:' + row.id + ':' + today, 'Low inventory: ' + row.title)
+    }
     if (row.kind === 'assets' && row.status !== 'Retired' && date <= nextDay(today, 7)) {
-      notify(user.tenant, { role: 'management' }, 'asset-service:' + row.id + ':' + date, 'Equipment service due ' + date + ': ' + row.title)
+      const key = 'asset-service:' + row.id + ':' + date
+      const message = 'Equipment service due ' + date + ': ' + row.title
+      notify(user.tenant, { role: 'management' }, key, message)
+      notify(user.tenant, { role: 'inventory-management' }, key, message)
     }
     if (row.kind === 'work' && date < today && row.status !== 'Completed') {
-      notify(user.tenant, { role: 'management' }, 'work-overdue:' + row.id, 'Overdue work order: ' + row.title)
+      const key = 'work-overdue:' + row.id
+      const message = 'Overdue work order: ' + row.title
+      notify(user.tenant, { role: 'management' }, key, message)
+      notifySiteSupervisors(user.tenant, row.data.site, key, message)
     }
     if (row.kind === 'shifts' && row.status === 'Scheduled' && (date === today || date === tomorrow)) {
       notify(user.tenant, { role: 'employee', scope: row.data.employee }, 'shift-reminder:' + row.id, 'Upcoming shift: ' + row.title + ' on ' + date)

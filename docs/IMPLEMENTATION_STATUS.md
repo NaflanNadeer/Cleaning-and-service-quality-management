@@ -35,6 +35,8 @@ The Saqrih Compliance feed exports tenant-scoped equipment service and training 
 - Synthetic provider tests exercise Google account linking, SiteOps MFA and one-time challenge consumption, alongside Stripe card consent, signed setup confirmation, and single collection of an eligible invoice.
 - The SQLite backup passed an isolated restore and integrity checks. A local PostgreSQL dump restored one demo workspace and 49 records into a separate database.
 
+Published service reports support manual WhatsApp sharing of a localized sign-in reminder. New alerts cover failed inspections, urgent site requests, overdue site work, low inventory, training expiry and upcoming subscription renewal. Equipment alerts also reach inventory managers.
+
 ## Remaining full-product scope
 
 These are rounded engineering estimates of completion within each workstream. They account for implemented workflows, local verification and remaining release requirements. Each percentage uses its own scope.
@@ -48,7 +50,7 @@ These are rounded engineering estimates of completion within each workstream. Th
 | Forecasting | 60% | Validate the three-month forecast against actual operations and refine its assumptions. |
 | Profitability accounting | 55% | Complete contract cost attribution and reconciliation beyond the existing margin and contribution reports. |
 | Automated billing and payments | 80% | Verify Stripe onboarding and collection end to end, and add jurisdiction-specific tax automation. |
-| WhatsApp and web push | 0% | Build both delivery channels. In-app and SMTP notifications already run. |
+| Automated WhatsApp and web push | 0% | Build the optional provider channels. Manual WhatsApp sharing, in-app alerts and SMTP delivery are available. |
 | Platform admin tools | 75% | Complete additional operator workflows beyond workspace quotas, entitlements, invoicing and recovery. |
 | AI assistants | 40% | Add the broader blueprint workflows beyond aggregate analysis and draft summaries. |
 | Production readiness | 40% | Verify production Neon and Vercel, run load and recovery drills, and complete security review and commercial rollout. |
