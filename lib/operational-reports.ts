@@ -1,4 +1,4 @@
-import type { Entry } from './catalog'
+import { modules, type Entry } from './catalog'
 import { qatarDay } from './contract-metrics'
 
 type Cell = string | number
@@ -97,11 +97,30 @@ export function isOperationalReport(id: string | null): id is OperationalReport 
   return id !== null && Object.hasOwn(reports, id)
 }
 
-export function operationalReportRows(id: OperationalReport, rows: Entry[], from: string, through: string, now: string) {
+export function operationalReportStatuses(id: OperationalReport) {
+  if (id === 'sla') return ['Met', 'Breached', 'Overdue', 'Pending', 'Exception']
+  if (id === 'consumption') return ['Recorded']
+  return [...new Set(reports[id].kinds.flatMap(kind => modules[kind]?.states ?? []))]
+}
+
+type ReportFilters = { site?: string; customer?: string; status?: string }
+
+export function operationalReportRows(id: OperationalReport, rows: Entry[], from: string, through: string, now: string, filters: ReportFilters = {}) {
   const report = reports[id]
-  const titles = new Map(rows.map(row => [row.id, row.title]))
-  const matching = rows.filter(row => report.kinds.includes(row.kind) && (!report.include || report.include(row)))
-    .map(row => ({ row, date: report.date(row) })).filter(item => item.date >= from && item.date <= through)
+  const records = new Map(rows.map(row => [row.id, row]))
+  const location = (row: Entry) => {
+    if (row.kind === 'maintenance') return records.get(row.data.asset)?.data.site
+    if (row.kind === 'stock-movement') return records.get(row.data.item)?.data.site
+    return row.data.site
+  }
+  const matching = rows.filter(row => {
+    if (!report.kinds.includes(row.kind) || (report.include && !report.include(row))) return false
+    if (filters.status && filters.status !== (id === 'sla' ? slaResult(row, now) : row.status)) return false
+    if (!filters.site && !filters.customer) return true
+    const siteId = location(row)
+    if (!siteId || (filters.site && filters.site !== siteId)) return false
+    return !filters.customer || records.get(siteId)?.data.customer === filters.customer
+  }).map(row => ({ row, date: report.date(row) })).filter(item => item.date >= from && item.date <= through)
     .sort((a, b) => a.date.localeCompare(b.date) || a.row.title.localeCompare(b.row.title))
-  return [report.columns, ...matching.map(({ row }) => report.cells(row, id => titles.get(id) ?? '', now))]
+  return [report.columns, ...matching.map(({ row }) => report.cells(row, id => records.get(id)?.title ?? '', now))]
 }

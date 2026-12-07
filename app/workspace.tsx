@@ -2,7 +2,7 @@
 
 import PurchaseLineInputs from './purchase-lines'
 import { lineQuantities, purchaseLines, receiptLines, supplierCreditTotal, supplierRefundBalance, supplierRefunds } from '../lib/purchasing'
-import { operationalReportLabels, type OperationalReport } from '../lib/operational-reports'
+import { operationalReportLabels, operationalReportStatuses, type OperationalReport } from '../lib/operational-reports'
 import { customStatuses, customWritable, delegatedRoles, rolePermissions, type WorkspacePermissions } from '../lib/roles'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, Building2, CalendarDays, CalendarRange, ChartNoAxesCombined, Check, ChevronDown, CircleCheck, ClipboardCheck, ClipboardList, Clock3, FileCheck2, GraduationCap, LayoutGrid, LogOut, MapPin, Menu, Package, Plus, QrCode, Search, Settings, Shield, Sparkles, TriangleAlert, UsersRound, Wallet, Wrench, X, MessageSquare, ListChecks, LocateFixed, Layers3 } from 'lucide-react'
@@ -169,15 +169,61 @@ function ContractDrivers({ month, locale, account }: { month: string; locale: Lo
       </table></div>}
   </section>
 }
-function OperationalExportForm({ reports, today, locale }: { reports: OperationalReport[]; today: string; locale: Locale }) {
+function OperationalExportForm({ reports, today, locale, sites, customers }: {
+  reports: OperationalReport[]; today: string; locale: Locale; sites: Entry[]; customers: Entry[]
+}) {
+  const [selectedReport, setSelectedReport] = useState<OperationalReport>(reports[0])
+  const report = reports.includes(selectedReport) ? selectedReport : reports[0]
+  const [preview, setPreview] = useState<{ report: OperationalReport; from: string; through: string; values: (string | number)[][] }>()
+  const [previewError, setPreviewError] = useState('')
+  const [previewBusy, setPreviewBusy] = useState(false)
   const t = (value: string) => translate(locale, value)
   const firstDay = new Date(Date.parse(today) - 29 * 86_400_000).toISOString().slice(0, 10)
-  return <form className="form" method="get" action={endpoint}>
-    <label>{t('Report')}<select name="operational-report" required>{reports.map(report => <option key={report} value={report}>{t(operationalReportLabels[report])}</option>)}</select></label>
+  async function loadPreview(form: HTMLFormElement) {
+    if (!form.reportValidity()) return
+    const params = new URLSearchParams()
+    for (const [key, value] of new FormData(form)) params.set(key, String(value))
+    params.set('format', 'preview')
+    setPreviewBusy(true)
+    setPreview(undefined)
+    setPreviewError('')
+    try {
+      const response = await fetch(endpoint + '?' + params, { cache: 'no-store' })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error)
+      setPreview(result)
+    } catch {
+      setPreviewError('The report preview could not be loaded.')
+    } finally {
+      setPreviewBusy(false)
+    }
+  }
+  return <><form className="form operational-export-controls" method="get" action={endpoint}>
+    <label>{t('Report')}<select name="operational-report" required value={report} onChange={event => setSelectedReport(event.target.value as OperationalReport)}>{reports.map(report => <option key={report} value={report}>{t(operationalReportLabels[report])}</option>)}</select></label>
     <label>{t('From')}<input name="from" type="date" required defaultValue={firstDay} /></label>
     <label>{t('Through')}<input name="through" type="date" required defaultValue={today} /></label>
-    <button className="button primary"><ArrowDownToLine size={17} />{t('Download CSV')}</button>
+    <label>{t('Location')}<select name="site"><option value="">{t('All locations')}</option>{sites.map(site => <option key={site.id} value={site.id}>{site.title}</option>)}</select></label>
+    {customers.length > 0 && <label>{t('Customer')}<select name="customer"><option value="">{t('All customers')}</option>{customers.map(customer => <option key={customer.id} value={customer.id}>{customer.title}</option>)}</select></label>}
+    <label>{t('Status')}<select key={report} name="status"><option value="">{t('All statuses')}</option>{operationalReportStatuses(report).map(status => <option key={status} value={status}>{t(status)}</option>)}</select></label>
+    <div className="heading-actions">
+      <button className="button primary"><ArrowDownToLine size={17} />{t('Download CSV')}</button>
+      <button type="button" className="button secondary" disabled={previewBusy} onClick={event => {
+        if (event.currentTarget.form) void loadPreview(event.currentTarget.form)
+      }}>{t('Preview report')}</button>
+    </div>
+    {previewError && <p role="alert">{t(previewError)}</p>}
   </form>
+  {preview && <section className="operational-preview">
+    <div className="panel-heading">
+      <div><h2>{t(operationalReportLabels[preview.report])}</h2><p>{formatDate(preview.from, locale)} – {formatDate(preview.through, locale)}</p></div>
+      <div className="heading-actions"><button type="button" className="button secondary" onClick={() => window.print()}>{t('Print report')}</button></div>
+    </div>
+    <div className="table-scroll"><table>
+      <thead><tr>{preview.values[0].map(column => <th key={column}>{t(String(column))}</th>)}</tr></thead>
+      <tbody>{preview.values.slice(1).map((row, index) => <tr key={index}>{row.map((cell, position) => <td key={position}>{cell}</td>)}</tr>)}</tbody>
+    </table></div>
+    {preview.values.length === 1 && <p className="empty">{t('No records found')}</p>}
+  </section>}</>
 }
 
 function CustomRoleForm({ role, busy, onSave, locale }: { role?: Entry; busy: boolean; locale: Locale; onSave: (fields: Record<string, unknown>) => void }) {
@@ -905,7 +951,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         </>}
         {current === 'operational-reports' && exports.length > 0 && <><div className="page-heading">
           <div><h1>{t('Operational exports')}</h1><p>{t('Download records for a selected period.')}</p></div>
-        </div><section className="panel operator-form"><OperationalExportForm reports={exports} today={today} locale={locale} /></section></>}
+        </div><section className="panel operator-form"><OperationalExportForm key={user.id} reports={exports} today={today} locale={locale} sites={rows('sites')} customers={rows('customers')} /></section></>}
         {current === 'reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> {t('MANAGEMENT')}</div><h1>{t('Reports')}</h1><p>{t('Review operational activity and recorded contract costs.')}</p></div><div className="heading-actions"><button className="button secondary" onClick={() => window.print()}>{t('Print report')}</button>{manager && <a className="button primary" href={endpoint + '?csv'}><ArrowDownToLine size={17} /> {t('Download service CSV')}</a>}{(manager || user.role === 'finance-officer') && <a className="button secondary" href={endpoint + '?contract-report=renewals'}><ArrowDownToLine size={17} /> {t('Download renewal CSV')}</a>}</div></div><section className="panel"><div className="panel-heading"><div><h2>{t('Service delivery')}</h2><p>{t('Scheduled and completed work orders')}</p><p className="print-report-period">{t(period === 7 ? 'Last 7 days' : 'Last 14 days')}</p></div><select value={period} aria-label={t('Reporting period')} onChange={event => setPeriod(Number(event.target.value))}><option value={7}>{t('Last 7 days')}</option><option value={14}>{t('Last 14 days')}</option></select></div>{reportChart()}<div className="legend"><span><i /> {t('Scheduled')}</span><span><i /> {t('Completed')}</span></div></section><section className="panel table-panel"><div className="panel-heading"><div><h2>{t('Contract values and costs')}</h2><p>{t('Scheduled revenue and cost budgets are prorated across the contract term. Cash receipts and recorded costs are shown separately.')}</p></div><label>{t('Month')} <input type="month" value={reportMonth} onChange={event => { if (event.target.value) setReportMonth(event.target.value) }} /></label>{(manager || user.role === 'finance-officer') && <a className="button secondary" href={endpoint + '?contract-report=contribution&month=' + encodeURIComponent(reportMonth)}><ArrowDownToLine size={17} /> {t('Download contribution CSV')}</a>}</div><div className="table-scroll"><table><thead><tr><th>{t('Contract')}</th><th>{t('Scheduled revenue')}</th><th>{t('Cash received')}</th><th>{t('Cost budget')}</th><th>{t('Recorded costs')}</th><th>{t('Estimated contribution')}</th><th>{t('Margin')}</th><th>{t('Completed on time')}</th><th>{t('Renewal')}</th></tr></thead><tbody>{rows('contracts').map(contract => {
           const metrics = contractMetrics(contract, entries, reportMonth, today)
           const percentage = metrics.scheduled ? t('{percentage} · Target {target}', { percentage: Math.round(100 * metrics.onTime / metrics.scheduled) + '%', target: contract.data.target + '%' }) : '—'

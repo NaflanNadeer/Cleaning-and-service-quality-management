@@ -2,7 +2,7 @@ import { configureXero, disconnectXero, syncXeroBills, confirmXeroDraftBill, sen
 import { forecastContracts } from '../../../lib/contract-forecast'
 import { automaticPaymentSetting, disableAutomaticPayment, startAutomaticPaymentSetup } from '../../../lib/automatic-payments'
 import { googleConfig, googleIdentity, googleStart, googleState, validateGoogleState } from '../../../lib/google-signin'
-import { availableOperationalReports, isOperationalReport, operationalReportRows } from '../../../lib/operational-reports'
+import { availableOperationalReports, isOperationalReport, operationalReportRows, operationalReportStatuses } from '../../../lib/operational-reports'
 import { notify } from '../../../lib/notifications'
 import { clearIdentitySessions, createWorkspace, identities, identityFor, memberships } from '../../../lib/workspaces'
 import { deliverySettings, updateDelivery } from '../../../lib/notification-email'
@@ -175,7 +175,15 @@ export async function GET(req: NextRequest) {
       requireThat(isOperationalReport(report), 'Choose a valid operational report.')
       requireThat(operationalReports.includes(report), 'Permission denied.', 403)
       requireThat(reportDate(from) && reportDate(through) && from <= through, 'Choose a valid reporting period.')
-      const values = operationalReportRows(report, rows, from, through, new Date().toISOString())
+      const site = query.get('site') || undefined
+      const customer = query.get('customer') || undefined
+      const status = query.get('status') || undefined
+      requireThat(!site || rows.some(row => row.kind === 'sites' && row.id === site), 'Report location not found.', 404)
+      requireThat(!customer || rows.some(row => (row.kind === 'customers' && row.id === customer) ||
+        (row.kind === 'sites' && row.data.customer === customer)), 'Report customer not found.', 404)
+      requireThat(!status || operationalReportStatuses(report).includes(status), 'Choose a valid report status.')
+      const values = operationalReportRows(report, rows, from, through, new Date().toISOString(), { site, customer, status })
+      if (query.get('format') === 'preview') return json({ report, from, through, values })
       return new Response(values.map(line => line.map(csv).join(',')).join('\r\n'), { headers: {
         'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="siteops-' + report + '.csv"',
         'Cache-Control': 'private, no-store',
