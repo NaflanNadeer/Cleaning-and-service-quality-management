@@ -28,6 +28,8 @@ Platform operators can set a per-workspace percentage tax for new subscription i
 
 The current implementation uses Next.js and TypeScript with SQLite for local or persistent-host use and PostgreSQL for Vercel and Neon. It uses tenant-filtered SQL for records and resolves linked IDs under the applicable tenant and user scope. Business records are stored as typed-by-module JSON payloads with relational tenant membership, attachment and occurrence constraints. The M0 documents describe the target design.
 
+The Saqrih Compliance feed exports tenant-scoped equipment service and training expiry dates, with independent owner-managed access keys.
+
 ## Local release verification
 
 - Synthetic provider tests exercise Google account linking, SiteOps MFA and one-time challenge consumption, alongside Stripe card consent, signed setup confirmation, and single collection of an eligible invoice.

@@ -1066,7 +1066,7 @@ test('Google sign-in validates its state before contacting the provider', async 
   assert.equal(failed.headers.get('set-cookie').includes('siteops_session='), false)
 })
 
-test('contract receipts and accounting exports are idempotent and isolated', async () => {
+test('contract receipts are idempotent and integration exports are isolated', async () => {
   const owner = client()
   const second = client()
   const password = 'synthetic-accounting-password'
@@ -1131,6 +1131,30 @@ test('contract receipts and accounting exports are idempotent and isolated', asy
   await owner.send({ action: 'rotate-accounting-key' })
   assert.equal((await getExport(key)).status, 401)
   assert.ok(!(await (await owner.get()).json()).entries.some(item => item.kind === 'accounting-key'))
+
+  const asset = await create('assets', { title: 'Floor scrubber', site, serial: 'private-serial', date })
+  const training = await create('training', { title: 'Safety induction', employee, date })
+  const retired = await create('assets', { title: 'Retired scrubber', site, serial: 'old-serial', date })
+  await owner.send({ action: 'status', id: retired, status: 'Retired' })
+  await finance.send({ action: 'rotate-compliance-key' }, 403)
+  const { key: compliance } = await owner.send({ action: 'rotate-compliance-key' })
+  const { key: otherCompliance } = await second.send({ action: 'rotate-compliance-key' })
+  const getCompliance = (token, through = date) => fetch(base + '/api/integrations/v1/compliance?through=' + through, { headers: { Authorization: 'Bearer ' + token } })
+  assert.equal((await getCompliance(other)).status, 401)
+  assert.equal((await getExport(compliance)).status, 401)
+  assert.equal((await getCompliance(compliance, '2026-02-30')).status, 400)
+  const feedResponse = await getCompliance(compliance)
+  assert.equal(feedResponse.headers.get('cache-control'), 'private, no-store')
+  const feed = await feedResponse.json()
+  assert.deepEqual(feed.equipment, [{ id: asset, siteId: site, title: 'Floor scrubber', serviceDue: date, due: 'Due today' }])
+  assert.deepEqual(feed.training, [{ id: training, employeeId: employee, course: 'Safety induction', status: 'Assigned', expiry: date, due: 'Due today' }])
+  const isolatedFeed = await (await getCompliance(otherCompliance)).json()
+  assert.deepEqual(isolatedFeed.equipment, [])
+  assert.deepEqual(isolatedFeed.training, [])
+  assert.deepEqual((await (await getCompliance(compliance, '2000-01-01')).json()).equipment, [])
+  assert.ok(!(await (await owner.get()).json()).entries.some(item => item.kind === 'compliance-key'))
+  await owner.send({ action: 'revoke-compliance-key' })
+  assert.equal((await getCompliance(compliance)).status, 401)
 })
 
 

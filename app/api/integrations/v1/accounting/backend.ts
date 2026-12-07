@@ -1,7 +1,6 @@
-import { timingSafeEqual } from 'node:crypto'
 import { NextResponse, type NextRequest } from 'next/server'
-import { hash } from '../../../../../lib/auth'
-import { entry, entries } from '../../../../../lib/db'
+import { integrationTenant } from '../../../../../lib/integration-keys'
+import { entries } from '../../../../../lib/db'
 import { minorUnits, qatarDay } from '../../../../../lib/contract-metrics'
 import { supplierRefunds } from '../../../../../lib/purchasing'
 
@@ -34,14 +33,8 @@ function xeroStatement(rows: ReturnType<typeof entries>, month: string) {
 }
 
 export function GET(request: NextRequest) {
-  const authorization = /^Bearer ([a-f0-9-]{36})\.([a-f0-9-]{36})\.([a-f0-9]{64})$/.exec(request.headers.get('authorization') ?? '')
-  if (!authorization) return json({ error: 'Accounting integration access denied.' }, 401)
-  const [, tenant, id, secret] = authorization
-  const key = entry(tenant, id)
-  if (key?.kind !== 'accounting-key' || key.status !== 'Active' ||
-      !timingSafeEqual(Buffer.from(key.data.digest, 'hex'), Buffer.from(hash(secret), 'hex'))) {
-    return json({ error: 'Accounting integration access denied.' }, 401)
-  }
+  const tenant = integrationTenant(request.headers.get('authorization'), 'accounting-key')
+  if (!tenant) return json({ error: 'Accounting integration access denied.' }, 401)
   const month = request.nextUrl.searchParams.get('month')
   if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return json({ error: 'Choose a valid reporting month.' }, 400)
   const all = entries(tenant)

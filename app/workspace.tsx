@@ -25,6 +25,7 @@ type Snapshot = {
   permissions?: WorkspacePermissions
   operationalReports?: OperationalReport[]
   accountingIntegration?: boolean
+  complianceIntegration?: boolean
   xeroIntegration?: { connected: boolean; writeDrafts: boolean; exports: { invoice: string; status: string; externalId?: string }[]; bills: Entry[] }
   googleLinked?: boolean
   events: { action: string; entry: string; at: string }[]
@@ -280,7 +281,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   const [newQr, setNewQr] = useState(0)
   const [googleSignIn, setGoogleSignIn] = useState(false)
   const [googleVerify, setGoogleVerify] = useState(false)
-  const [accountingKey, setAccountingKey] = useState<{ account: string; key: string }>()
+  const [integrationKey, setIntegrationKey] = useState<{ account: string; kind: string; key: string }>()
   const [reportMonth, setReportMonth] = useState(qatarDate().slice(0, 7))
   const [siteFilter, setSiteFilter] = useState('')
   const [pendingIds, setPendingIds] = useState<string[]>([])
@@ -940,19 +941,25 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           }} />}
         </section>}
         {current === 'settings' && snapshot.xeroIntegration && <XeroSettings key={user.id} state={snapshot.xeroIntegration} locale={locale} busy={busy} run={run} />}
-        {current === 'settings' && user.role === 'owner' && !user.demo && <section className="panel operator-form"><h2>{t('Accounting integration')}</h2>
-          <p>{t('Use a bearer key to export financial records by month from /api/integrations/v1/accounting.')}</p>
-          <div className="heading-actions">
-            <button className="button secondary" disabled={busy} onClick={() => {
-              if (snapshot.accountingIntegration && !window.confirm('Rotate the key and revoke the current accounting connection?')) return
-              void run({ action: 'rotate-accounting-key' }, result => setAccountingKey({ account: user.id, key: String(result.key) }))
-            }}>{t(snapshot.accountingIntegration ? 'Rotate key' : 'Create key')}</button>
-            {snapshot.accountingIntegration && <button className="button secondary" disabled={busy} onClick={() => {
-              if (window.confirm('Revoke this accounting connection?')) void run({ action: 'revoke-accounting-key' }, () => setAccountingKey(undefined))
-            }}>{t('Revoke key')}</button>}
-          </div>
-          {accountingKey?.account === user.id && <label>{t('Copy this key now. It is shown once.')}<input readOnly value={accountingKey.key} /></label>}
-        </section>}
+        {current === 'settings' && user.role === 'owner' && !user.demo && (['accounting', 'compliance'] as const).map(kind => {
+          const enabled = kind === 'accounting' ? snapshot.accountingIntegration : snapshot.complianceIntegration
+          return <section className="panel operator-form" key={kind}>
+            <h2>{t(kind === 'accounting' ? 'Accounting integration' : 'Compliance integration')}</h2>
+            <p>{t(kind === 'accounting' ? 'Use a bearer key to export financial records by month.' : 'Use a bearer key to export equipment and training due dates.')}</p>
+            <code dir="ltr">/api/integrations/v1/{kind}</code>
+            <div className="heading-actions">
+              <button className="button secondary" disabled={busy} onClick={() => {
+                if (enabled && !window.confirm(t('Rotate this integration key?'))) return
+                void run({ action: 'rotate-' + kind + '-key' }, result => setIntegrationKey({ account: user.id, kind, key: String(result.key) }))
+              }}>{t(enabled ? 'Rotate key' : 'Create key')}</button>
+              {enabled && <button className="button secondary" disabled={busy} onClick={() => {
+                if (window.confirm(t('Revoke this integration key?'))) void run({ action: 'revoke-' + kind + '-key' }, () => setIntegrationKey(undefined))
+              }}>{t('Revoke key')}</button>}
+            </div>
+            {integrationKey?.account === user.id && integrationKey.kind === kind &&
+              <label>{t('Copy this key now. It is shown once.')}<input dir="ltr" readOnly value={integrationKey.key} /></label>}
+          </section>
+        })}
         {current === 'settings' && user.role === 'owner' && billing && (billing.checkout || billing.automatic) && <section className="panel operator-form">
           <h2>{t('Automatic subscription payments')}</h2>
           <p>{t(billing.automatic ? 'Automatic payments are enabled for future invoices.' : 'Authorize Stripe to charge a saved card for future subscription invoices.')}</p>

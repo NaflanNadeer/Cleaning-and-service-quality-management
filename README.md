@@ -76,6 +76,8 @@ Set `SITEOPS_GOOGLE_CLIENT_ID`, `SITEOPS_GOOGLE_CLIENT_SECRET`, and `SITEOPS_PUB
 
 Workspace owners can create, rotate, and revoke a read-only accounting bearer key from **Settings**. Send the key in the `Authorization: Bearer …` header to `GET /api/integrations/v1/accounting?month=YYYY-MM`. The response uses QAR minor units and stable record IDs for deduplication. Contract cash receipts, costs, supplier invoices, credits, and refunds are returned for that workspace. Rotate the key if it is disclosed.
 
+Workspace owners can issue a separate read-only compliance key under **Settings**. Send it in the same authorization header to `GET /api/integrations/v1/compliance?through=YYYY-MM-DD`. The feed includes equipment service and current training expiry dates through the requested day, including overdue items. Dates are evaluated in Qatar time, and training records identify staff by workspace ID.
+
 Platform operators can enable recurring billing for a workspace. The worker or cron issues one invoice per Qatar calendar month after the trial ends. Existing monthly invoices remain authoritative. Collection uses the existing checkout or manual reconciliation workflow.
 
 Owners can authorize Stripe automatic payments in billing settings. Configure Stripe webhooks for `checkout.session.completed`, `checkout.session.expired`, `payment_intent.succeeded`, `payment_intent.payment_failed`, and `payment_intent.canceled`. An owner’s authorization applies to future subscription invoices. A pending Stripe attempt blocks alternative payment for the same invoice until reconciliation. If a request timed out and Stripe has not supplied an intent ID, verify the charge in Stripe before intervention.

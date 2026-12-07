@@ -293,6 +293,7 @@ export async function GET(req: NextRequest) {
           bills: connection ? all.filter(row => row.kind === 'xero-bills' && row.data.connection === connection.id)
           .sort((a, b) => b.data.date.localeCompare(a.data.date)).slice(0, 100) : [] }
       })() : undefined,
+      complianceIntegration: user.role === 'owner' ? all.some(row => row.kind === 'compliance-key' && row.status === 'Active') : undefined,
       accountingIntegration: user.role === 'owner' ? all.some(row => row.kind === 'accounting-key' && row.status === 'Active') : undefined,
       operationalReports, permissions: customRole ? permissions : undefined,
       accounts, events, scopedSite, notificationSettings: user.demo ? undefined : deliverySettings(user.id), aiPolish: isManager(user) && !!process.env.SITEOPS_OPENAI_KEY && !user.demo,
@@ -618,16 +619,19 @@ export async function POST(req: NextRequest) {
         case 'connect-xero': configureXero(user, body); break
         case 'disconnect-xero': disconnectXero(user); break
         case 'rotate-accounting-key':
-        case 'revoke-accounting-key': {
+        case 'revoke-accounting-key':
+        case 'rotate-compliance-key':
+        case 'revoke-compliance-key': {
           requireThat(user.role === 'owner' && !user.demo, 'Permission denied.', 403)
-          for (const key of entries(user.tenant).filter(row => row.kind === 'accounting-key' && row.status === 'Active')) {
+          const kind = action.endsWith('compliance-key') ? 'compliance-key' : 'accounting-key'
+          for (const key of entries(user.tenant).filter(row => row.kind === kind && row.status === 'Active')) {
             db.prepare("UPDATE entries SET status='Revoked' WHERE tenant=? AND id=?").run(user.tenant, key.id)
-            audit(user.tenant, user.id, 'integration:accounting-key-revoked', key.id)
+            audit(user.tenant, user.id, 'integration:' + kind + '-revoked', key.id)
           }
-          if (action === 'revoke-accounting-key') break
+          if (action.startsWith('revoke-')) break
           const secret = randomBytes(32).toString('hex')
-          const keyId = add(user.tenant, 'accounting-key', 'Accounting integration', 'Active', { digest: hash(secret) })
-          audit(user.tenant, user.id, 'integration:accounting-key-issued', keyId)
+          const keyId = add(user.tenant, kind, kind === 'compliance-key' ? 'Compliance integration' : 'Accounting integration', 'Active', { digest: hash(secret) })
+          audit(user.tenant, user.id, 'integration:' + kind + '-issued', keyId)
           return { key: user.tenant + '.' + keyId + '.' + secret }
         }
         case 'save-custom-role': return { id: saveCustomRole(user, id, body) }
