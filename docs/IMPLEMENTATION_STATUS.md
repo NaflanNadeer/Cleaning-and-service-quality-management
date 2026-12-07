@@ -43,7 +43,7 @@ These are rounded engineering estimates of completion within each workstream. Th
 
 | Workstream | Estimated complete | Remaining |
 | --- | ---: | --- |
-| Arabic localization and RTL printing | 82% | Finish translating forms and runtime messages and audit each printed view. The service-delivery chart, print period and offline completion messages and operational PDF headings are localized. |
+| Arabic localization and RTL printing | 87% | Audit remaining admin, integration and workflow messages and printed views. Common form validation, sign-in, offline submission and report errors are localized. |
 | Additional workforce languages | 0% | Select and implement the additional locales. |
 | External sign-in | 65% | Verify live Google consent, linking and callbacks. Build additional identity providers. |
 | Direct accounting and Saqrih integrations | 50% | Verify Xero bill synchronization with a real connection, add accounting connectors, and connect the Compliance feed and Quotation Studio to their target products. |
