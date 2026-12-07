@@ -1,6 +1,7 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "Bilingual PDF": "ملف PDF ثنائي اللغة",
   "This action is unavailable.": "هذا الإجراء غير متاح.",
   "Complete every checklist item before submitting work.": "أكمل جميع بنود قائمة التحقق قبل إرسال العمل.",
   "Only answer checklist fields that apply to this work.": "أجب فقط عن حقول قائمة التحقق التي تنطبق على هذا العمل.",

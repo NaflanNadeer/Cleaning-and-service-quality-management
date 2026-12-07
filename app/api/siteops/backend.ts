@@ -121,7 +121,8 @@ export async function GET(req: NextRequest) {
       const report = accessible(user, reportId)
       requireThat(report.kind === 'service-reports' && report.status === 'Published', 'Report unavailable.', 404)
       const { serviceReportPdf } = await import('../../../lib/report-pdf')
-      const language = query.get('language') === 'ar' ? 'ar' : 'en'
+      const requestedLanguage = query.get('language')
+      const language = requestedLanguage === 'ar' || requestedLanguage === 'bilingual' ? requestedLanguage : 'en'
       const document = await serviceReportPdf(report, report.data.publisher ?? user.name, language)
       return new Response(new Uint8Array(document), { headers: {
         'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="siteops-service-report.pdf"',
@@ -185,10 +186,11 @@ export async function GET(req: NextRequest) {
       requireThat(!status || operationalReportStatuses(report).includes(status), 'Choose a valid report status.')
       const values = operationalReportRows(report, rows, from, through, new Date().toISOString(), { site, customer, status })
       if (query.get('format') === 'preview') return json({ report, from, through, values })
-      if (query.get('format') === 'pdf') {
+      const format = query.get('format')
+      if (format === 'pdf' || format === 'bilingual-pdf') {
         requireThat(values.length <= 501, 'Narrow your filters to export at most 500 PDF records.', 422)
         const { operationalReportPdf } = await import('../../../lib/report-pdf')
-        const language = query.get('language') === 'ar' ? 'ar' : 'en'
+        const language = format === 'bilingual-pdf' ? 'bilingual' : query.get('language') === 'ar' ? 'ar' : 'en'
         const document = await operationalReportPdf(operationalReportLabels[report], user.name, from, through, values, language)
         return new Response(new Uint8Array(document), { headers: {
           'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="siteops-' + report + '.pdf"',

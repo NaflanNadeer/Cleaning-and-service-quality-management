@@ -168,12 +168,14 @@ test('two tenants, employee evidence, inspection, customer requests and account 
   assert.equal(closedRequest.data.employee, undefined)
 
   const report = customerEntries.find(row => row.kind === 'service-reports')
-  for (const language of ['en', 'ar']) {
+  for (const language of ['en', 'ar', 'bilingual']) {
     const download = await customerUser.get('?report-pdf=' + report.id + '&language=' + language)
     assert.equal(download.status, 200)
     assert.equal(download.headers.get('content-type'), 'application/pdf')
     assert.match(download.headers.get('content-disposition'), /attachment/)
-    assert.equal(Buffer.from(await download.arrayBuffer()).subarray(0, 5).toString(), '%PDF-')
+    const pdf = Buffer.from(await download.arrayBuffer()).toString('latin1')
+    assert.ok(pdf.startsWith('%PDF-'))
+    assert.equal((pdf.match(/\/Type\s+\/Page\b/g) ?? []).length, language === 'bilingual' ? 2 : 1)
   }
   assert.equal((await other.get('?report-pdf=' + report.id)).status, 404)
 
@@ -428,6 +430,10 @@ test('site supervisor can review child sites and cannot cross site boundaries', 
     assert.equal(pdf.headers.get('cache-control'), 'private, no-store')
     assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), '%PDF-')
   }
+  const bilingual = await supervisor.get(filtered + '&format=bilingual-pdf')
+  assert.equal(bilingual.status, 200)
+  const bilingualPdf = Buffer.from(await bilingual.arrayBuffer()).toString('latin1')
+  assert.equal((bilingualPdf.match(/\/Type\s+\/Page\b/g) ?? []).length, 2)
   assert.equal((await supervisor.get(filters + '&site=' + other + '&format=pdf')).status, 404)
   assert.equal((await supervisor.get(filters + '&site=' + other)).status, 404)
   assert.equal((await supervisor.get(filters + '&customer=' + other)).status, 404)

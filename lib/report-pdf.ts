@@ -5,22 +5,35 @@ import type { Entry } from './catalog'
 import { translate, type Locale } from './locale'
 
 const font = () => readFile(join(/* webpackIgnore: true */ process.cwd(), 'assets/fonts/DejaVuSans.ttf'))
-export async function serviceReportPdf(report: Entry, company: string, language: 'en' | 'ar') {
-  const latinArabicFont = await font()
-  const arabic = language === 'ar'
+type ReportLanguage = Locale | 'bilingual'
+
+export async function serviceReportPdf(report: Entry, company: string, language: ReportLanguage) {
+  const typeface = await font()
+  const document = new PDFDocument({ size: 'A4', margin: 42, info: {
+    Title: language === 'ar' ? 'تقرير أداء الخدمة' : 'Service performance report', Author: company,
+  } })
+  const output = pdfBuffer(document)
+  drawServiceReport(document, typeface, report, company, language === 'ar')
+  if (language === 'bilingual') {
+    document.addPage()
+    drawServiceReport(document, typeface, report, company, true)
+  }
+  document.end()
+  return output
+}
+
+function drawServiceReport(document: PDFKit.PDFDocument, typeface: Buffer, report: Entry, company: string, arabic: boolean) {
   const labels = arabic
     ? { title: 'تقرير أداء الخدمة', location: 'موقع الخدمة', from: 'بداية الفترة', to: 'نهاية الفترة', scheduled: 'الأعمال المجدولة', completed: 'الأعمال المكتملة', inspections: 'عمليات التفتيش', average: 'متوسط الجودة', slaMet: 'المواعيد الملتزم بها', slaMissed: 'المواعيد الفائتة', slaExceptions: 'الاستثناءات المعتمدة', slaPending: 'المواعيد قيد الانتظار', footer: 'تقرير منشور من سايت أوبس' }
     : { title: 'Service performance report', location: 'Service location', from: 'Period starts', to: 'Period ends', scheduled: 'Work scheduled', completed: 'Work completed', inspections: 'Inspections', average: 'Average quality', slaMet: 'SLA deadlines met', slaMissed: 'SLA deadlines missed', slaExceptions: 'Approved SLA exceptions', slaPending: 'SLA deadlines pending', footer: 'Published through SiteOps by Saqrih' }
   const number = new Intl.NumberFormat('en-QA')
   const date = arabic ? new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' })
     : new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Qatar', dateStyle: 'medium' })
-  const document = new PDFDocument({ size: 'A4', margin: 42, info: { Title: labels.title, Author: company } })
-  const output = pdfBuffer(document)
   const { width } = document.page
   const text = (value: string, x: number, y: number, lineWidth: number) =>
     drawPdfLine(document, value, x, y, lineWidth, arabic)
   document.rect(0, 0, width, 130).fill('#123526')
-  document.font(latinArabicFont).fontSize(12).fillColor('#d3f567')
+  document.font(typeface).fontSize(12).fillColor('#d3f567')
   text('SITEOPS', 42, 29, width - 84)
   document.fontSize(26).fillColor('#ffffff')
   text(labels.title, 42, 54, width - 84)
@@ -54,10 +67,7 @@ export async function serviceReportPdf(report: Entry, company: string, language:
   }
   document.fillColor('#4b6559').fontSize(9)
   text(labels.footer, 42, 277 + Math.ceil(metrics.length / 2) * 72, width - 84)
-  document.end()
-  return output
 }
-
 
 function pdfBuffer(document: PDFKit.PDFDocument) {
   const chunks: Buffer[] = []
@@ -108,20 +118,34 @@ function wrappedLines(document: PDFKit.PDFDocument, value: string, width: number
 }
 
 export async function operationalReportPdf(
-  title: string, company: string, from: string, through: string, values: (string | number)[][], language: Locale,
+  title: string, company: string, from: string, through: string, values: (string | number)[][], language: ReportLanguage,
 ) {
   const typeface = await font()
+  const margin = 36
+  const primary = language === 'bilingual' ? 'en' : language
+  const document = new PDFDocument({ size: 'A4', layout: 'landscape', margin, info: { Title: translate(primary, title), Author: company } })
+  const output = pdfBuffer(document)
+  document.font(typeface)
+  const pages = drawOperationalReport(document, margin, title, company, from, through, values, primary, 0)
+  if (language === 'bilingual') {
+    document.addPage()
+    drawOperationalReport(document, margin, title, company, from, through, values, 'ar', pages)
+  }
+  document.end()
+  return output
+}
+
+function drawOperationalReport(
+  document: PDFKit.PDFDocument, margin: number, title: string, company: string, from: string,
+  through: string, values: (string | number)[][], language: Locale, pageOffset: number,
+) {
   const rtl = language === 'ar'
   const t = (value: string) => translate(language, value)
-  const margin = 36
-  const document = new PDFDocument({ size: 'A4', layout: 'landscape', margin, info: { Title: t(title), Author: company } })
-  const output = pdfBuffer(document)
   const { width, height } = document.page
   const contentWidth = width - margin * 2
   const cellWidth = (contentWidth - 24) / 3
   let y = 0
-  let page = 0
-  document.font(typeface)
+  let page = pageOffset
 
   function heading() {
     page++
@@ -174,6 +198,5 @@ export async function operationalReportPdf(
     }
     y += 5
   }
-  document.end()
-  return output
+  return page
 }
