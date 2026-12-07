@@ -37,11 +37,22 @@ The Saqrih Compliance feed exports tenant-scoped equipment service and training 
 
 ## Remaining full-product scope
 
-- Live Google OAuth consent and callback verification with configured credentials. Additional identity providers.
-- Complete Arabic form and message translations, RTL coverage across all printed views, additional workforce languages.
-- Live Xero Custom Connection verification, additional accounting connectors. Xero supplier bills can be pulled into a review list, and eligible SiteOps supplier invoices can be exported as drafts.
-- Forecast validation against real operations and full profitability accounting, WhatsApp and web-push automation.
-- Live payment onboarding and end-to-end provider verification, live Stripe automatic collection verification and jurisdiction-specific tax automation, additional platform administration tools, broader AI assistants and Saqrih integrations.
-- Production Neon deployment verification and load testing, production hosting recovery drill, security review and commercial deployment.
+These are rounded engineering estimates of completion within each workstream. They account for implemented workflows, local verification and remaining release requirements. Each percentage uses its own scope.
+
+| Workstream | Estimated complete | Remaining |
+| --- | ---: | --- |
+| Arabic localization and RTL printing | 80% | Finish translating forms and runtime messages and audit each printed view. The service-delivery chart, print period and offline completion messages are localized. |
+| Additional workforce languages | 0% | Select and implement the additional locales. |
+| External sign-in | 65% | Verify live Google consent, linking and callbacks. Build additional identity providers. |
+| Direct accounting and Saqrih integrations | 50% | Verify Xero bill synchronization with a real connection, add accounting connectors, and connect the Compliance feed and Quotation Studio to their target products. |
+| Forecasting | 60% | Validate the three-month forecast against actual operations and refine its assumptions. |
+| Profitability accounting | 55% | Complete contract cost attribution and reconciliation beyond the existing margin and contribution reports. |
+| Automated billing and payments | 80% | Verify Stripe onboarding and collection end to end, and add jurisdiction-specific tax automation. |
+| WhatsApp and web push | 0% | Build both delivery channels. In-app and SMTP notifications already run. |
+| Platform admin tools | 75% | Complete additional operator workflows beyond workspace quotas, entitlements, invoicing and recovery. |
+| AI assistants | 40% | Add the broader blueprint workflows beyond aggregate analysis and draft summaries. |
+| Production readiness | 40% | Verify production Neon and Vercel, run load and recovery drills, and complete security review and commercial rollout. |
+
+Live provider verification in this environment has no configured provider secrets. GitHub push and deployment are deferred.
 
 A deployed Neon database can use the SQLite import command when migrating an existing workspace. See [Vercel deployment](VERCEL.md) for connection variables and setup verification.

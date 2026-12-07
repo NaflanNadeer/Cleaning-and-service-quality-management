@@ -1,6 +1,21 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "Open record": "فتح السجل",
+  "Open {record}": "فتح {record}",
+  "{percentage} · Target {target}": "{percentage} · المستهدف {target}",
+  "{done} of {total} completed": "تم إنجاز {done} من {total}",
+  "{count} completion(s) were rejected. Review the affected work orders.": "تعذّرت مزامنة بعض المهام المكتملة. العدد: {count}. راجع أوامر العمل المعنية.",
+  "{count} offline completion(s) synced.": "تمت مزامنة المهام المكتملة دون اتصال. العدد: {count}.",
+  "{count} work orders generated.": "تم إنشاء أوامر العمل. العدد: {count}.",
+  "New {record}": "إضافة {record}",
+  "Scan location": "مسح رمز الموقع",
+  "Generate work orders": "إنشاء أوامر العمل",
+  "Scan a location QR": "امسح رمز الاستجابة السريعة للموقع",
+  "Offline storage is unavailable in this browser.": "التخزين دون اتصال غير متاح في هذا المتصفح.",
+  "Offline completions could not be loaded from this device.": "تعذّر تحميل المهام المكتملة دون اتصال من هذا الجهاز.",
+  "Could not save this completion offline. Keep this page open and try again when connected.": "تعذّر حفظ إكمال المهمة دون اتصال. أبقِ هذه الصفحة مفتوحة وحاول مجددًا عند الاتصال.",
+  "Completion saved on this device. It will sync when you reconnect.": "تم حفظ إكمال المهمة على هذا الجهاز. ستتم مزامنته عند معاودة الاتصال.",
   'Workspace entitlements': 'صلاحيات وميزات مساحة العمل',
   'Site limit': 'الحد الأقصى للمواقع',
   'Employee limit': 'الحد الأقصى للموظفين',
@@ -677,8 +692,9 @@ const arabic: Record<string, string> = {
   "Record actual contract costs in QAR.": "سجّل تكاليف العقود الفعلية بالريال القطري.",
 }
 
-export function translate(locale: Locale, text: string) {
-  return locale === 'ar' && Object.hasOwn(arabic, text) ? arabic[text] : text
+export function translate(locale: Locale, text: string, values: Record<string, string> = {}) {
+  const message = locale === 'ar' && Object.hasOwn(arabic, text) ? arabic[text] : text
+  return message.replace(/\{(\w+)\}/g, (placeholder, key: string) => Object.hasOwn(values, key) ? values[key] : placeholder)
 }
 
 const arabicNotificationPrefixes: Record<string, string> = {
@@ -689,6 +705,9 @@ const arabicNotificationPrefixes: Record<string, string> = {
   "You have a new corrective action: ": "لديك إجراء تصحيحي جديد: ",
   "Request resolved: ": "تمت معالجة الطلب: ",
   "Correction ready for review: ": "الإجراء التصحيحي جاهز للمراجعة: ",
+  "New work order: ": "أمر عمل جديد: ",
+  "New shift: ": "مناوبة جديدة: ",
+  "New training assignment: ": "تكليف تدريبي جديد: ",
   "Work scheduled today: ": "عمل مجدول اليوم: ",
   "Work assigned: ": "عمل مسند: ",
   "Overdue work order: ": "أمر عمل متأخر: ",

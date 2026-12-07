@@ -34,7 +34,10 @@ button.workspace-switch>svg{margin-inline-start:auto;flex-shrink:0}
 .backend-steps code{overflow-wrap:anywhere}
 .purchase-line{min-inline-size:0;border:1px solid var(--line);border-radius:8px;padding:12px;display:grid;gap:8px}
 
+.print-report-period { display: none; }
+
 @media print {
+  .print-report-period { display: block; }
   html[dir="rtl"] .main { direction: rtl; }
   .main .table-scroll { overflow: visible; }
   .main table { min-width: 0; width: 100%; }
