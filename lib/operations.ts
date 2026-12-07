@@ -446,10 +446,34 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
   audit(user.tenant, user.id, 'create:' + kind, id)
   return id
 }
-export function voidInvoiceAllocation(user: Actor, id: string, reason: unknown) {
+export function allocateShiftLabour(user: Actor, id: string, hourlyRate: unknown) {
+  requireThat(isManager(user), 'Permission denied.', 403)
+  const shift = accessible(user, id)
+  requireThat(shift.kind === 'shifts' && shift.status === 'Checked out' && shift.data.contract, 'Choose a completed shift assigned to a contract.')
+  requireThat(typeof hourlyRate === 'string' && /^\d{1,6}(\.\d{1,2})?$/.test(hourlyRate), 'Enter a valid hourly labour rate.')
+  const rateMinor = minorUnits(hourlyRate)
+  const minutes = Math.floor((Date.parse(shift.data.checkedOut) - Date.parse(shift.data.checkedIn)) / 60_000)
+  const amountMinor = Math.round(minutes * rateMinor / 60)
+  requireThat(rateMinor > 0 && Number.isSafeInteger(amountMinor) && amountMinor > 0 && amountMinor <= 9_999_999_999,
+    'The shift must have a positive recorded duration and labour cost.')
+  const existing = entries(user.tenant).find(row => row.kind === 'costs' && row.status !== 'Voided' && row.data.sourceShift === id)
+  if (existing) {
+    requireThat(Number(existing.data.hourlyRateMinor) === rateMinor && Number(existing.data.elapsedMinutes) === minutes,
+      'This shift already has a labour allocation. Void it before recording a replacement.', 409)
+    return existing.id
+  }
+  const cost = add(user.tenant, 'costs', 'Shift labour · ' + shift.title, 'Recorded', {
+    contract: shift.data.contract, date: shift.data.date, category: 'Labour', amount: (amountMinor / 100).toFixed(2),
+    sourceShift: id, hourlyRateMinor: String(rateMinor), elapsedMinutes: String(minutes),
+  })
+  audit(user.tenant, user.id, 'cost:shift-labour-allocated', cost)
+  return cost
+}
+
+export function voidCostAllocation(user: Actor, id: string, reason: unknown) {
   requireThat(isManager(user) || workspaceRole(user) === 'finance-officer', 'Permission denied.', 403)
   const allocation = accessible(user, id)
-  requireThat(allocation.kind === 'costs' && allocation.data.supplierInvoice, 'Choose a supplier invoice allocation.')
+  requireThat(allocation.kind === 'costs' && (allocation.data.supplierInvoice || allocation.data.sourceShift), 'Choose a cost allocation.')
   requireThat(typeof reason === 'string' && reason.trim() && reason.trim().length <= 250, 'Enter a reason.')
   if (allocation.status === 'Voided') {
     requireThat(allocation.data.voidReason === reason.trim(), 'This allocation was already voided.', 409)

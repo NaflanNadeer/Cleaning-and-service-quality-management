@@ -654,7 +654,19 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
     { name: 'Open corrections', value: String(openActions), hint: 'Awaiting resolution', icon: TriangleAlert, tone: 'sand', page: 'corrections' },
   ]
   function recordActions(row: Entry): ReactNode {
-    if (row.kind === 'costs' && row.data.supplierInvoice) {
+    if (manager && row.kind === 'shifts' && row.status === 'Checked out' && row.data.contract) {
+      const allocated = entries.find(cost => cost.kind === 'costs' && cost.status !== 'Voided' && cost.data.sourceShift === row.id)
+      if (allocated) return <button className="button secondary" onClick={() => openRecord(allocated)}>{t('View labour allocation')}</button>
+      return <form className="form action-form" onSubmit={event => {
+        event.preventDefault()
+        const { hourlyRate } = formValues(event.currentTarget)
+        void run({ action: 'allocate-shift-labour', id: row.id, hourlyRate })
+      }}>
+        <label>{t('Hourly labour rate (QAR)')}<input name="hourlyRate" inputMode="decimal" required maxLength={9} /></label>
+        <button className="button secondary" disabled={busy}>{t('Allocate shift labour')}</button>
+      </form>
+    }
+    if (row.kind === 'costs' && (row.data.supplierInvoice || row.data.sourceShift)) {
       if (row.status === 'Voided') return <p>{t('Void reason')} · {row.data.voidReason}</p>
       if (manager || user.role === 'finance-officer') return <form className="form action-form" onSubmit={event => {
         event.preventDefault()

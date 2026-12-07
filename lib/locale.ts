@@ -1,6 +1,14 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "Allocate shift labour": "تخصيص تكلفة عمل المناوبة",
+  "Hourly labour rate (QAR)": "تكلفة ساعة العمل (ر.ق)",
+  "View labour allocation": "عرض تخصيص تكلفة العمل",
+  "Choose a completed shift assigned to a contract.": "اختر مناوبة مكتملة مرتبطة بعقد.",
+  "Choose a cost allocation.": "اختر تخصيص تكلفة.",
+  "Enter a valid hourly labour rate.": "أدخل تكلفة ساعة عمل صالحة.",
+  "The shift must have a positive recorded duration and labour cost.": "يجب أن تكون مدة المناوبة المسجّلة وتكلفة العمل أكبر من صفر.",
+  "This shift already has a labour allocation. Void it before recording a replacement.": "خُصّصت تكلفة عمل لهذه المناوبة بالفعل. ألغِ التخصيص قبل تسجيل بديل.",
   "Forecast check for the last completed month": "مقارنة التوقع لآخر شهر مكتمل",
   "The estimate uses costs entered before the comparison month. The comparison reflects the contract dates and ledger currently on file.": "يستخدم التقدير التكاليف المسجّلة قبل شهر المقارنة. وتعكس المقارنة تواريخ العقود والسجل المالي المتاح حاليًا.",
   "Estimate minus recorded costs": "الفرق بين التقدير والتكاليف المسجّلة",

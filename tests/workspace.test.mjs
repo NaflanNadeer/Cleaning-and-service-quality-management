@@ -1173,6 +1173,19 @@ test('contract receipts are idempotent and integration exports are isolated', as
   assert.equal(drivers.contracts[0].unplannedVisits, 1)
   assert.equal(drivers.contracts[0].overtimeMinutes, 30)
   assert.equal(drivers.contracts[0].overtimeShifts, 1)
+  const labour = { action: 'allocate-shift-labour', id: shift, hourlyRate: '40.00' }
+  await finance.send(labour, 403)
+  await second.send(labour, 404)
+  const labourEntry = await owner.send(labour)
+  assert.equal((await owner.send(labour)).id, labourEntry.id)
+  await owner.send({ ...labour, hourlyRate: '41.00' }, 409)
+  const posted = (await (await finance.get()).json()).entries.find(row => row.id === labourEntry.id)
+  assert.equal(posted.data.amount, '180.00')
+  assert.equal(posted.data.sourceShift, shift)
+  assert.equal(posted.data.category, 'Labour')
+  const labourReport = await (await finance.get('?contract-report=contribution&month=' + month)).text()
+  assert.match(labourReport, /,193\.2,/)
+  await finance.send({ action: 'void-invoice-allocation', id: labourEntry.id, reason: 'Rate correction' })
   assert.equal((await (await second.get(driversPath)).json()).contracts.length, 0)
 
   const payment = { action: 'create', module: 'contract-receipts', title: 'PAY-01', contract, date, amount: '100.00' }

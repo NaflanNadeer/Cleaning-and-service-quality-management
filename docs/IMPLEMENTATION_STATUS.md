@@ -22,7 +22,7 @@ SLA notification times are captured when a request or correction is created. Man
 
 Managers can attach a supplier credit note to a billed stock return. Credits reduce the outstanding invoice balance and reopen order quantities for replacement. A credit recorded after payment preserves the original payment record and creates a refund balance. Finance can reconcile full or partial refunds against external payment references.
 
-Finance can attribute matched supplier invoices to contracts with amount-limited allocations and export invoice balances, credits, allocated amounts and any credit-driven overallocations by invoice month. Finance can void and replace an allocation while retaining the original record and audit trail. The contract reports flag materials costs against a prorated materials budget, repeated overtime, completed unplanned visits, and declining contribution margins. Overtime and unplanned visits use explicitly assigned contract records. Margin comparisons combine versions of the same contract.
+Finance can attribute matched supplier invoices to contracts with amount-limited allocations and export invoice balances, credits, allocated amounts and any credit-driven overallocations by invoice month. Finance can void and replace an allocation while retaining the original record and audit trail. Managers can allocate labour to a contract from a checked-out shift, using recorded elapsed time and an entered hourly QAR rate. Finance can void and reconcile those entries. The contract reports flag materials costs against a prorated materials budget, repeated overtime, completed unplanned visits, and declining contribution margins. Overtime and unplanned visits use explicitly assigned contract records. Margin comparisons combine versions of the same contract.
 
 Platform operators can set a per-workspace percentage tax for new subscription invoices. The invoice retains its original subtotal, rate and tax when the configured rate changes. Existing invoices keep their original totals.
 
@@ -48,7 +48,7 @@ These are rounded engineering estimates of completion within each workstream. Th
 | External sign-in | 65% | Verify live Google consent, linking and callbacks. Build additional identity providers. |
 | Direct accounting and Saqrih integrations | 50% | Verify Xero bill synchronization with a real connection, add accounting connectors, and connect the Compliance feed and Quotation Studio to their target products. |
 | Forecasting | 70% | Compare the last completed month against estimates derived from costs known at that time. Tune assumptions and validate accuracy on real workspace data. |
-| Profitability accounting | 72% | Add labour and overhead allocation and validate the reconciliation workflow with real accounts. |
+| Profitability accounting | 80% | Add overhead allocation and verify contract cost reconciliation against real accounts. |
 | Automated billing and payments | 80% | Verify Stripe onboarding and collection end to end, and add jurisdiction-specific tax automation. |
 | Automated WhatsApp and web push | 0% | Build the optional provider channels. Manual WhatsApp sharing, in-app alerts and SMTP delivery are available. |
 | Platform admin tools | 75% | Complete additional operator workflows beyond workspace quotas, entitlements, invoicing and recovery. |
