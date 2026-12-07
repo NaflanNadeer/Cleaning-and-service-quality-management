@@ -1,3 +1,4 @@
+import { supplierAllocationRows } from '../../../lib/purchasing'
 import { configureXero, disconnectXero, syncXeroBills, confirmXeroDraftBill, sendXeroDraftBill, xeroAvailable, xeroConnection } from '../../../lib/xero-sync'
 import { forecastContracts } from '../../../lib/contract-forecast'
 import { automaticPaymentSetting, disableAutomaticPayment, startAutomaticPaymentSetup } from '../../../lib/automatic-payments'
@@ -19,7 +20,7 @@ import QRCode from 'qrcode'
 import sharp from 'sharp'
 import { actor, hash, matches, passwordHash, startSession } from '../../../lib/auth'
 import { add, audit, db, entries, entry, transaction } from '../../../lib/db'
-import { accessible, accountPermissions, assignAccountRole, assignRequest, recordRequestFeedback, saveCustomRole, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, recordSupplierRefund, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, notifySiteSupervisors, validateWorkChecklist, reviewFieldEvidence, visible } from '../../../lib/operations'
+import { accessible, accountPermissions, assignAccountRole, assignRequest, recordRequestFeedback, saveCustomRole, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, recordSupplierRefund, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, notifySiteSupervisors, validateWorkChecklist, reviewFieldEvidence, visible, voidInvoiceAllocation } from '../../../lib/operations'
 
 import { contractMetrics, previousReportingMonth } from '../../../lib/contract-metrics'
 import { qatarDate } from '../../../lib/catalog'
@@ -202,7 +203,7 @@ export async function GET(req: NextRequest) {
     if (query.has('contract-report')) {
       requireThat(isManager(user) || workspaceRole(user) === 'finance-officer', 'Permission denied.', 403)
       const report = query.get('contract-report')
-      requireThat(report === 'renewals' || report === 'contribution' || report === 'drivers' || report === 'forecast', 'Choose a contract report.')
+      requireThat(report === 'renewals' || report === 'contribution' || report === 'drivers' || report === 'forecast' || report === 'supplier-allocations', 'Choose a contract report.')
       const contracts = rows.filter(row => row.kind === 'contracts')
       const today = qatarDate()
       const month = query.get('month') ?? today.slice(0, 7)
@@ -245,7 +246,11 @@ export async function GET(req: NextRequest) {
         }) })
       }
       const records = new Map(rows.map(row => [row.id, row]))
-      const values = report === 'renewals' ? [
+      const values = report === 'supplier-allocations' ? [
+        ['Supplier invoice', 'Supplier', 'Invoice date', 'Gross (QAR)', 'Credits (QAR)', 'Net (QAR)',
+          'Allocated (QAR)', 'Available to allocate (QAR)', 'Overallocated (QAR)'],
+        ...supplierAllocationRows(rows, month),
+      ] : report === 'renewals' ? [
         ['Contract', 'Location', 'Status', 'Effective date', 'End date', 'Notice days', 'Renewal status'],
         ...contracts.filter(row => ['Active', 'Expired'].includes(row.status) && !row.data.supersededFrom)
           .sort((a, b) => a.data.end.localeCompare(b.data.end))
@@ -599,6 +604,7 @@ export async function POST(req: NextRequest) {
       requireThat(user.id === requestUser.id, 'Workspace changed in another tab. Reopen this page.', 409)
       switch (action) {
         case 'create': return { id: create(user, String(body.module), body) }
+        case 'void-invoice-allocation': voidInvoiceAllocation(user, id, body.reason); break
         case 'status':
           requireThat(body.account === undefined || body.account === user.id, 'Sign in with the account that started this work.', 403)
           transition(user, id, body.status, body)

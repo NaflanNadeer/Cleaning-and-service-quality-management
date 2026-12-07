@@ -919,6 +919,17 @@ test('multi-line purchase receipts and matched supplier invoices preserve quanti
   await finance.send({ ...invoice, amount: '27.61' }, 400)
   const matched = await finance.send(invoice)
   assert.equal((await finance.send(invoice)).id, matched.id)
+  const contract = await create('contracts', { title: 'Allocation contract', site, start: date, end: date, target: '90', amount: '1000.00', scope: 'Cleaning' })
+  await owner.send({ action: 'status', id: contract, status: 'Active' })
+  const allocation = { action: 'create', module: 'costs', title: 'Invoice allocation', contract, supplierInvoice: matched.id, date, category: 'Materials', amount: '20.00' }
+  const assigned = await finance.send(allocation)
+  assert.equal((await finance.send(allocation)).id, assigned.id)
+  await finance.send({ ...allocation, amount: '19.00' }, 409)
+  await finance.send({ ...allocation, title: 'Excess allocation', amount: '7.61' }, 409)
+  const allocationPath = '?contract-report=supplier-allocations&month=' + date.slice(0, 7)
+  const allocationValues = async () => (await (await finance.get(allocationPath)).text()).split('\r\n')[1].split(',').slice(3).map(Number)
+  assert.deepEqual(await allocationValues(), [27.6, 0, 27.6, 20, 7.6, 0])
+
   await finance.send({ ...invoice, reference: 'INV-002' }, 400)
   await finance.send({ action: 'supplier-invoice-paid', id: matched.id, reference: 'bank-verified-001' })
   await finance.send({ action: 'supplier-invoice-paid', id: matched.id, reference: 'different-reference' }, 409)
@@ -946,6 +957,14 @@ test('multi-line purchase receipts and matched supplier invoices preserve quanti
   }
   await finance.send(creditedReturn, 403)
   const credit = await owner.send(creditedReturn)
+  assert.deepEqual(await allocationValues(), [27.6, 9, 18.6, 20, 0, 1.4])
+  const voidAllocation = { action: 'void-invoice-allocation', id: assigned.id, reason: 'Supplier issued a credit' }
+  await finance.send(voidAllocation)
+  await finance.send(voidAllocation)
+  await finance.send({ ...voidAllocation, reason: 'Different reason' }, 409)
+  assert.deepEqual(await allocationValues(), [27.6, 9, 18.6, 0, 18.6, 0])
+  await finance.send({ ...allocation, title: 'Corrected allocation', amount: '18.60' })
+  assert.deepEqual(await allocationValues(), [27.6, 9, 18.6, 18.6, 0, 0])
   assert.equal((await owner.send(creditedReturn)).id, credit.id)
   await owner.send({ ...creditedReturn, reference: 'RET-DUPLICATE' }, 409)
   const creditState = (await (await owner.get()).json()).entries

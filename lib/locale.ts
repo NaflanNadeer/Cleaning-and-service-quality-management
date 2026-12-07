@@ -1,6 +1,16 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "Voided": "ملغى",
+  "Void reason": "سبب الإلغاء",
+  "Void allocation": "إلغاء التخصيص",
+  "This allocation was already voided.": "أُلغي هذا التخصيص بالفعل.",
+  "Choose a supplier invoice allocation.": "اختر تخصيصًا لفاتورة مورد.",
+  "Supplier invoice": "فاتورة المورد",
+  "Allocation exceeds the available supplier invoice balance.": "يتجاوز مبلغ التخصيص الرصيد المتاح من فاتورة المورد.",
+  "This invoice allocation reference is already used.": "مرجع تخصيص الفاتورة مستخدم بالفعل.",
+  "Enter a positive allocation amount.": "أدخل مبلغ تخصيص أكبر من صفر.",
+  "Download supplier allocations CSV": "تنزيل تخصيصات فواتير الموردين بصيغة CSV",
   "No recorded consumption": "لا يوجد استهلاك مسجّل",
   "Estimated usage": "الاستهلاك المقدّر",
   "On order": "الكمية قيد الطلب",

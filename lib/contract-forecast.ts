@@ -18,7 +18,7 @@ export function forecastContracts(contracts: Entry[], rows: Entry[], today: stri
 
   const ledger = new Map<string, Entry[]>()
   for (const row of rows) {
-    if (row.kind !== 'costs' || !row.data.contract) continue
+    if (row.kind !== 'costs' || row.status === 'Voided' || !row.data.contract) continue
     const items = ledger.get(row.data.contract) ?? []
     items.push(row)
     ledger.set(row.data.contract, items)

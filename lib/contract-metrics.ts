@@ -19,7 +19,7 @@ export function contractMetrics(contract: Entry, rows: Entry[], month: string, t
   const work = rows.filter(row => row.kind === 'work' && (row.data.contract ? row.data.contract === contract.id : row.data.site === contract.data.site) && row.data.date >= start && row.data.date <= end && row.data.date < today && inTerm(row.data.date))
   const onTime = work.filter(row => row.status === 'Completed' && row.data.completedAt && qatarDay(row.data.completedAt) <= row.data.date).length
   const ledger = rows.filter(row => row.data.contract === contract.id && row.data.date >= start && row.data.date <= end)
-  const costs = ledger.filter(row => row.kind === 'costs')
+  const costs = ledger.filter(row => row.kind === 'costs' && row.status !== 'Voided')
   const costBreakdown = new Map<string, number>()
   for (const row of costs) {
     const category = row.data.category ?? 'Uncategorized'

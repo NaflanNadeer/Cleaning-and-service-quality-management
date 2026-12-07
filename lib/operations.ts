@@ -272,6 +272,22 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
     }
     if (data.visitType === 'Unplanned') requireThat(data.contract, 'Select the contract for the unplanned visit.')
   }
+  if (kind === 'costs' && data.supplierInvoice) {
+    const invoice = accessible(user, data.supplierInvoice)
+    const amount = minorUnits(data.amount)
+    requireThat(amount > 0, 'Enter a positive allocation amount.')
+    const records = entries(user.tenant)
+    const allocations = records.filter(row => row.kind === 'costs' && row.data.supplierInvoice === invoice.id)
+    const duplicate = allocations.find(row => row.data.contract === data.contract && row.title.toLowerCase() === title.toLowerCase())
+    if (duplicate) {
+      requireThat(duplicate.data.date === data.date && duplicate.data.category === data.category &&
+        minorUnits(duplicate.data.amount) === amount, 'This invoice allocation reference is already used.', 409)
+      return duplicate.id
+    }
+    const allocated = allocations.filter(row => row.status !== 'Voided').reduce((total, row) => total + minorUnits(row.data.amount), 0)
+    const balance = Number(invoice.data.amountMinor) - supplierCreditTotal(records, invoice.id)
+    requireThat(amount <= balance - allocated, 'Allocation exceeds the available supplier invoice balance.', 409)
+  }
   if (kind === 'contract-receipts') {
     requireThat(minorUnits(data.amount) > 0 && data.date <= qatarDate(), 'Enter a positive payment received on or before today.')
     const duplicate = entries(user.tenant).find(row => row.kind === kind && row.data.contract === data.contract && row.title.toLowerCase() === title.toLowerCase())
@@ -430,6 +446,22 @@ export function create(user: Actor, kind: string, input: Record<string, unknown>
   audit(user.tenant, user.id, 'create:' + kind, id)
   return id
 }
+export function voidInvoiceAllocation(user: Actor, id: string, reason: unknown) {
+  requireThat(isManager(user) || workspaceRole(user) === 'finance-officer', 'Permission denied.', 403)
+  const allocation = accessible(user, id)
+  requireThat(allocation.kind === 'costs' && allocation.data.supplierInvoice, 'Choose a supplier invoice allocation.')
+  requireThat(typeof reason === 'string' && reason.trim() && reason.trim().length <= 250, 'Enter a reason.')
+  if (allocation.status === 'Voided') {
+    requireThat(allocation.data.voidReason === reason.trim(), 'This allocation was already voided.', 409)
+    return
+  }
+  allocation.status = 'Voided'
+  allocation.data.voidReason = reason.trim()
+  allocation.data.voidedAt = new Date().toISOString()
+  update(user.tenant, allocation)
+  audit(user.tenant, user.id, 'cost:allocation-voided', allocation.id)
+}
+
 export function transition(user: Actor, id: string, target: unknown, input: Record<string, unknown>) {
   const row = accessible(user, id)
   const manager = isManager(user)

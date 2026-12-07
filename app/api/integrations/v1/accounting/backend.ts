@@ -47,7 +47,9 @@ export function GET(request: NextRequest) {
   const matching = all.filter(row => row.data.date?.slice(0, 7) === month)
   return json({
     version: 1, currency: 'QAR', month,
-    contractCosts: matching.filter(row => row.kind === 'costs').map(row => ({
+    voidedContractCosts: all.filter(row => row.kind === 'costs' && row.status === 'Voided' &&
+      qatarDay(row.data.voidedAt).slice(0, 7) === month).map(row => ({ id: row.id, contractId: row.data.contract, voidedAt: row.data.voidedAt })),
+    contractCosts: matching.filter(row => row.kind === 'costs' && row.status !== 'Voided').map(row => ({
       id: row.id, contract: row.data.contract, date: row.data.date, category: row.data.category ?? 'Uncategorized', amountMinor: minorUnits(row.data.amount),
     })),
     contractReceipts: matching.filter(row => row.kind === 'contract-receipts').map(row => ({
