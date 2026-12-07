@@ -4,7 +4,9 @@ import { translate, type Locale } from '../../lib/locale'
 import { useEffect, useState, type FormEvent } from 'react'
 
 type PlatformData = {
-  tenants: { id: string; name: string; plan: string; trialEnd: number | null; recurringBilling: number; taxRate: number; siteLimit: number | null; employeeLimit: number | null; customerReports: number | null; intelligence: number | null }[]
+  asOf: string
+  subscriptions: { plan: string; workspaces: number; trials: number }[]
+  tenants: { id: string; name: string; plan: string; trialEnd: number | null; recurringBilling: number; taxRate: number; siteLimit: number | null; employeeLimit: number | null; customerReports: number | null; intelligence: number | null; activeSites: number; activeEmployees: number; fileBytes: number; aiToday: number }[]
   invoices: { id: string; name: string; plan: string; amount: number; period: string; paid: string | null; reference: string | null; tax: number }[]
 }
 
@@ -43,13 +45,30 @@ export default function Platform() {
     } catch (error) { setError((error as Error).message) }
     finally { setBusy(false) }
   }
+  const numbers = new Intl.NumberFormat(locale === 'ar' ? 'ar-QA' : 'en-QA', { maximumFractionDigits: 2 })
   const entitlement = data?.tenants.find(tenant => tenant.id === entitlementTenant)
   const featureValue = (value: number | null | undefined) => value == null ? '' : value ? 'yes' : 'no'
   const code = <label>{t('Authenticator code')}<input name="code" inputMode="numeric" pattern="[0-9]{6}" required autoComplete="one-time-code" /></label>
   const workspace = <label>{t('Workspace')}<select name="tenant" required defaultValue=""><option value="">{t('Choose workspace')}</option>{data?.tenants.map(tenant => <option key={tenant.id} value={tenant.id}>{tenant.name} · {t(tenant.plan)}</option>)}</select></label>
   return <main className="main"><div className="page-heading"><div><h1>{t('Platform administration')}</h1><p>{t('Manage subscriptions and reconcile externally received payments.')}</p></div><a href="/" className="button secondary">{t('Return to workspace')}</a></div>
     {error && <div className="alert" role="alert">{t(error)}</div>}
-    {data && <><div className="dashboard-grid"><section className="panel operator-form"><h2>{t('Change a plan')}</h2><form className="form" onSubmit={event => void submit(event, 'set-plan')}>{workspace}<label>{t('Plan')}<select name="plan"><option value="Starter">{t('Starter')}</option><option value="Professional">{t('Professional')}</option><option value="Business">{t('Business')}</option></select></label>{code}<button className="button primary" disabled={busy}>{t('Save plan')}</button></form></section><section className="panel operator-form"><h2>{t('Recurring billing')}</h2><form className="form" onSubmit={event => void submit(event, 'recurring-billing')}>{workspace}<label>{t('Monthly invoice generation')}<select name="enabled" required defaultValue=""><option value="" disabled>{t('Choose a setting')}</option><option value="yes">{t('Enabled')}</option><option value="no">{t('Disabled')}</option></select></label>{code}<button className="button primary" disabled={busy}>{t('Save billing setting')}</button></form><p>{t('Workspaces enabled')} · {data.tenants.filter(tenant => tenant.recurringBilling).length}</p></section>
+    {data && <>
+    <div className="dashboard-grid">
+      <section className="panel table-panel">
+        <div className="panel-heading"><h2>{t('Subscription distribution')}</h2></div>
+        <div className="table-scroll"><table><thead><tr>{['Plan', 'Workspaces', 'Active trials'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
+          <tbody>{data.subscriptions.map(group => <tr key={group.plan}><td>{t(group.plan)}</td><td>{numbers.format(group.workspaces)}</td><td>{numbers.format(group.trials)}</td></tr>)}</tbody>
+        </table></div>
+      </section>
+      <section className="panel table-panel">
+        <div className="panel-heading"><div><h2>{t('Workspace usage')}</h2><p>{data.asOf} · Asia/Qatar</p></div></div>
+        <div className="table-scroll"><table><thead><tr>{['Workspace', 'Active sites', 'Active employees', 'Attachments (MiB)', 'AI requests today'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
+          <tbody>{data.tenants.map(tenant => <tr key={tenant.id}><td>{tenant.name}</td><td>{numbers.format(tenant.activeSites)}</td>
+            <td>{numbers.format(tenant.activeEmployees)}</td><td>{numbers.format(tenant.fileBytes / 1_048_576)}</td><td>{numbers.format(tenant.aiToday)}</td></tr>)}</tbody>
+        </table></div>
+      </section>
+    </div>
+    <div className="dashboard-grid"><section className="panel operator-form"><h2>{t('Change a plan')}</h2><form className="form" onSubmit={event => void submit(event, 'set-plan')}>{workspace}<label>{t('Plan')}<select name="plan"><option value="Starter">{t('Starter')}</option><option value="Professional">{t('Professional')}</option><option value="Business">{t('Business')}</option></select></label>{code}<button className="button primary" disabled={busy}>{t('Save plan')}</button></form></section><section className="panel operator-form"><h2>{t('Recurring billing')}</h2><form className="form" onSubmit={event => void submit(event, 'recurring-billing')}>{workspace}<label>{t('Monthly invoice generation')}<select name="enabled" required defaultValue=""><option value="" disabled>{t('Choose a setting')}</option><option value="yes">{t('Enabled')}</option><option value="no">{t('Disabled')}</option></select></label>{code}<button className="button primary" disabled={busy}>{t('Save billing setting')}</button></form><p>{t('Workspaces enabled')} · {data.tenants.filter(tenant => tenant.recurringBilling).length}</p></section>
     <section className="panel operator-form"><h2>{t('Workspace entitlements')}</h2>
       <form className="form" onSubmit={event => void submit(event, 'set-entitlements')}>
         <label>{t('Workspace')}<select name="tenant" required value={entitlementTenant} onChange={event => setEntitlementTenant(event.target.value)}>

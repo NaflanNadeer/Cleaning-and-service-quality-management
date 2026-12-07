@@ -51,7 +51,7 @@ These are rounded engineering estimates of completion within each workstream. Th
 | Profitability accounting | 88% | Verify labour, overhead and supplier invoice allocation and reconciliation against real accounts. Shared overhead supports equal allocation across eligible contracts with audited batch reversal. |
 | Automated billing and payments | 80% | Verify Stripe onboarding and collection end to end, and add jurisdiction-specific tax automation. |
 | Automated WhatsApp and web push | 0% | Build the optional provider channels. Manual WhatsApp sharing, in-app alerts and SMTP delivery are available. |
-| Platform admin tools | 75% | Complete additional operator workflows beyond workspace quotas, entitlements, invoicing and recovery. |
+| Platform admin tools | 80% | Complete support tracking, platform announcements, health and backup monitoring, and authorized export workflows. Subscription distribution and per-workspace usage are visible to platform operators. |
 | AI assistants | 45% | Add the broader blueprint workflows beyond aggregate analysis, stock forecasts and draft summaries. |
 | Production readiness | 40% | Verify production Neon and Vercel, run load and recovery drills, and complete security review and commercial rollout. |
 

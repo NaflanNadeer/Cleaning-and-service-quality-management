@@ -295,8 +295,16 @@ test('one-time invitations, authenticator, and platform access', async () => {
   assert.deepEqual([state.plan, state.sites, state.employees, state.customerReports, state.intelligence], ['Professional', 1, 0, false, true])
   const customer = (await owner.send({ action: 'create', module: 'customers', title: 'Limit customer', contact: 'Example', email: 'limit-contact@example.test' })).id
   const site = { action: 'create', module: 'sites', title: 'First site', customer, kind: 'Site' }
-  await owner.send(site)
+  const { id: root } = await owner.send(site)
   await owner.send({ ...site, title: 'Second site' }, 409)
+  await owner.send({ ...site, title: 'Site room', kind: 'Room', parent: root })
+  await fixture('INSERT INTO ai_usage VALUES(?,?,?) RETURNING requests', operator.tenant, data.asOf, 3)
+  const dashboard = await (await owner.platform()).json()
+  const usage = dashboard.tenants.find(item => item.id === operator.tenant)
+  assert.deepEqual([usage.activeSites, usage.activeEmployees, usage.fileBytes, usage.aiToday], [1, 0, 0, 3])
+  assert.equal(usage.entries, undefined)
+  assert.ok(dashboard.subscriptions.some(group => group.plan === 'Professional' && group.workspaces >= 1))
+  assert.equal((await invited.platform()).status, 403)
   await owner.send({ action: 'publish-report' }, 403)
   await owner.send({ action: 'insight', mode: 'supplies' })
 

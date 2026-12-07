@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { minorUnits } from '../../../lib/contract-metrics'
+import { qatarDate } from '../../../lib/catalog'
+import { PostgresDatabase } from '../../../lib/postgres'
 import { actor } from '../../../lib/auth'
 import { audit, db, transaction } from '../../../lib/db'
 import { issueMonthlyInvoice, plans, type Plan } from '../../../lib/subscriptions'
@@ -24,10 +26,36 @@ function failed(error: unknown) {
 export function GET(request: NextRequest) {
   try {
     operator(request)
+    const locationKind = db instanceof PostgresDatabase ? "(e.data::jsonb ->> 'kind')" : "json_extract(e.data, '$.kind')"
+    const today = qatarDate()
     return json({
-      tenants: db.prepare(`SELECT t.id,t.name,COALESCE(s.plan,'Starter') AS plan,s.trial_end AS "trialEnd",COALESCE(b.enabled,0) AS "recurringBilling", COALESCE(r.rate_basis_points,0) AS "taxRate",
-        e.site_limit AS "siteLimit",e.employee_limit AS "employeeLimit",e.customer_reports AS "customerReports",e.intelligence
-        FROM tenants t LEFT JOIN subscriptions s ON s.tenant=t.id LEFT JOIN recurring_billing b ON b.tenant=t.id LEFT JOIN billing_tax_rules r ON r.tenant=t.id LEFT JOIN subscription_entitlements e ON e.tenant=t.id WHERE t.demo=0 ORDER BY t.name LIMIT 500`).all(),
+      asOf: today,
+      subscriptions: db.prepare(`SELECT COALESCE(s.plan,'Starter') AS plan, COUNT(*) AS workspaces,
+        SUM(CASE WHEN s.trial_end > ? THEN 1 ELSE 0 END) AS trials
+        FROM tenants t LEFT JOIN subscriptions s ON s.tenant=t.id WHERE t.demo=0
+        GROUP BY COALESCE(s.plan,'Starter') ORDER BY plan`).all(Date.now()),
+      tenants: db.prepare(`
+        WITH selected AS (SELECT id, name FROM tenants WHERE demo=0 ORDER BY name,id LIMIT 500),
+        operational_usage AS (
+          SELECT e.tenant,
+            SUM(CASE WHEN e.kind='sites' AND ${locationKind}='Site' THEN 1 ELSE 0 END) AS sites,
+            SUM(CASE WHEN e.kind='workforce' THEN 1 ELSE 0 END) AS employees
+          FROM entries e JOIN selected t ON t.id=e.tenant
+          WHERE e.status='Active' AND e.kind IN ('sites','workforce') GROUP BY e.tenant
+        ),
+        storage AS (
+          SELECT f.tenant, SUM(LENGTH(f.content)) AS bytes FROM files f JOIN selected t ON t.id=f.tenant GROUP BY f.tenant
+        )
+        SELECT t.id,t.name,COALESCE(s.plan,'Starter') AS plan,s.trial_end AS "trialEnd",
+          COALESCE(b.enabled,0) AS "recurringBilling", COALESCE(r.rate_basis_points,0) AS "taxRate",
+          e.site_limit AS "siteLimit", e.employee_limit AS "employeeLimit", e.customer_reports AS "customerReports", e.intelligence,
+          COALESCE(u.sites,0) AS "activeSites", COALESCE(u.employees,0) AS "activeEmployees",
+          COALESCE(f.bytes,0) AS "fileBytes", COALESCE(a.requests,0) AS "aiToday"
+        FROM selected t LEFT JOIN subscriptions s ON s.tenant=t.id
+          LEFT JOIN recurring_billing b ON b.tenant=t.id LEFT JOIN billing_tax_rules r ON r.tenant=t.id
+          LEFT JOIN subscription_entitlements e ON e.tenant=t.id LEFT JOIN operational_usage u ON u.tenant=t.id
+          LEFT JOIN storage f ON f.tenant=t.id LEFT JOIN ai_usage a ON a.tenant=t.id AND a.day=?
+        ORDER BY t.name,t.id`).all(today),
       invoices: db.prepare(`SELECT i.id,t.name,i.plan,i.amount_minor AS amount,i.period,i.paid,i.reference,COALESCE(x.tax_minor,0) AS tax
         FROM invoices i JOIN tenants t ON t.id=i.tenant LEFT JOIN invoice_tax x ON x.invoice=i.id ORDER BY i.issued DESC LIMIT 500`).all(),
     })

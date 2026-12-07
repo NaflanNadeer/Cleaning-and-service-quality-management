@@ -1,6 +1,13 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "Workspaces": "مساحات العمل",
+  "AI requests today": "طلبات الذكاء الاصطناعي اليوم",
+  "Attachments (MiB)": "المرفقات (ميبي بايت)",
+  "Active sites": "المواقع النشطة",
+  "Workspace usage": "استخدام مساحة العمل",
+  "Active trials": "الفترات التجريبية النشطة",
+  "Subscription distribution": "توزيع الاشتراكات",
   "Bilingual PDF": "ملف PDF ثنائي اللغة",
   "This action is unavailable.": "هذا الإجراء غير متاح.",
   "Complete every checklist item before submitting work.": "أكمل جميع بنود قائمة التحقق قبل إرسال العمل.",
