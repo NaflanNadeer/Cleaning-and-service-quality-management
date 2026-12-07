@@ -1,6 +1,16 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "On time": "في الموعد",
+  "Shift": "المناوبة",
+  "Date": "التاريخ",
+  "Result": "النتيجة",
+  "Corrective action": "الإجراء التصحيحي",
+  "Request": "الطلب",
+  "Title": "العنوان",
+  "Service": "الخدمة",
+  "Incident": "الحادث",
+  "Download PDF": "تنزيل PDF",
   "All locations": "جميع المواقع",
   "Quantity used": "الكمية المستخدمة",
   "Time basis": "أساس احتساب الوقت",

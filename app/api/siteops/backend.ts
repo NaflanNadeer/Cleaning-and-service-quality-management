@@ -2,7 +2,7 @@ import { configureXero, disconnectXero, syncXeroBills, confirmXeroDraftBill, sen
 import { forecastContracts } from '../../../lib/contract-forecast'
 import { automaticPaymentSetting, disableAutomaticPayment, startAutomaticPaymentSetup } from '../../../lib/automatic-payments'
 import { googleConfig, googleIdentity, googleStart, googleState, validateGoogleState } from '../../../lib/google-signin'
-import { availableOperationalReports, isOperationalReport, operationalReportRows, operationalReportStatuses } from '../../../lib/operational-reports'
+import { availableOperationalReports, isOperationalReport, operationalReportRows, operationalReportStatuses, operationalReportLabels } from '../../../lib/operational-reports'
 import { notify } from '../../../lib/notifications'
 import { clearIdentitySessions, createWorkspace, identities, identityFor, memberships } from '../../../lib/workspaces'
 import { deliverySettings, updateDelivery } from '../../../lib/notification-email'
@@ -184,6 +184,16 @@ export async function GET(req: NextRequest) {
       requireThat(!status || operationalReportStatuses(report).includes(status), 'Choose a valid report status.')
       const values = operationalReportRows(report, rows, from, through, new Date().toISOString(), { site, customer, status })
       if (query.get('format') === 'preview') return json({ report, from, through, values })
+      if (query.get('format') === 'pdf') {
+        requireThat(values.length <= 501, 'Narrow your filters to export at most 500 PDF records.', 422)
+        const { operationalReportPdf } = await import('../../../lib/report-pdf')
+        const language = query.get('language') === 'ar' ? 'ar' : 'en'
+        const document = await operationalReportPdf(operationalReportLabels[report], user.name, from, through, values, language)
+        return new Response(new Uint8Array(document), { headers: {
+          'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="siteops-' + report + '.pdf"',
+          'Cache-Control': 'private, no-store',
+        } })
+      }
       return new Response(values.map(line => line.map(csv).join(',')).join('\r\n'), { headers: {
         'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="siteops-' + report + '.csv"',
         'Cache-Control': 'private, no-store',

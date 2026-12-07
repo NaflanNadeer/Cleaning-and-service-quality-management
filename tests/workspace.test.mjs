@@ -421,6 +421,14 @@ test('site supervisor can review child sites and cannot cross site boundaries', 
   const { values } = await preview.json()
   assert.equal(values.length, 2)
   assert.equal(values[1][0], 'Review service')
+  for (const language of ['en', 'ar']) {
+    const pdf = await supervisor.get(filtered + '&format=pdf&language=' + language)
+    assert.equal(pdf.status, 200)
+    assert.equal(pdf.headers.get('content-type'), 'application/pdf')
+    assert.equal(pdf.headers.get('cache-control'), 'private, no-store')
+    assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), '%PDF-')
+  }
+  assert.equal((await supervisor.get(filters + '&site=' + other + '&format=pdf')).status, 404)
   assert.equal((await supervisor.get(filters + '&site=' + other)).status, 404)
   assert.equal((await supervisor.get(filters + '&customer=' + other)).status, 404)
   assert.equal((await supervisor.get(filters + '&status=Invalid')).status, 400)

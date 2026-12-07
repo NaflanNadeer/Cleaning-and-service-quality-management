@@ -199,6 +199,7 @@ function OperationalExportForm({ reports, today, locale, sites, customers }: {
     }
   }
   return <><form className="form operational-export-controls" method="get" action={endpoint}>
+    <input type="hidden" name="language" value={locale} />
     <label>{t('Report')}<select name="operational-report" required value={report} onChange={event => setSelectedReport(event.target.value as OperationalReport)}>{reports.map(report => <option key={report} value={report}>{t(operationalReportLabels[report])}</option>)}</select></label>
     <label>{t('From')}<input name="from" type="date" required defaultValue={firstDay} /></label>
     <label>{t('Through')}<input name="through" type="date" required defaultValue={today} /></label>
@@ -207,6 +208,7 @@ function OperationalExportForm({ reports, today, locale, sites, customers }: {
     <label>{t('Status')}<select key={report} name="status"><option value="">{t('All statuses')}</option>{operationalReportStatuses(report).map(status => <option key={status} value={status}>{t(status)}</option>)}</select></label>
     <div className="heading-actions">
       <button className="button primary"><ArrowDownToLine size={17} />{t('Download CSV')}</button>
+      <button className="button secondary" name="format" value="pdf">{t('Download PDF')}</button>
       <button type="button" className="button secondary" disabled={previewBusy} onClick={event => {
         if (event.currentTarget.form) void loadPreview(event.currentTarget.form)
       }}>{t('Preview report')}</button>

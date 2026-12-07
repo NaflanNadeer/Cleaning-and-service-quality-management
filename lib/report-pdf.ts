@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import PDFDocument from 'pdfkit'
 import type { Entry } from './catalog'
+import { translate, type Locale } from './locale'
 
 const font = () => readFile(join(/* webpackIgnore: true */ process.cwd(), 'assets/fonts/DejaVuSans.ttf'))
 export async function serviceReportPdf(report: Entry, company: string, language: 'en' | 'ar') {
@@ -14,29 +15,10 @@ export async function serviceReportPdf(report: Entry, company: string, language:
   const date = arabic ? new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' })
     : new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Qatar', dateStyle: 'medium' })
   const document = new PDFDocument({ size: 'A4', margin: 42, info: { Title: labels.title, Author: company } })
-  const chunks: Buffer[] = []
-  const output = new Promise<Buffer>((resolve, reject) => {
-    document.on('data', (chunk: Buffer) => chunks.push(chunk))
-    document.once('end', () => resolve(Buffer.concat(chunks)))
-    document.once('error', reject)
-  })
+  const output = pdfBuffer(document)
   const { width } = document.page
-  const align = arabic ? 'right' : 'left'
-  function text(value: string, x: number, y: number, lineWidth: number) {
-    if (!arabic || !/\p{Script=Arabic}/u.test(value)) {
-      document.text(value, x, y, { width: lineWidth, align, lineBreak: false, ellipsis: true })
-      return
-    }
-    // Shape each Arabic word with the embedded font, then lay words out in reading order.
-    const space = document.widthOfString(' ')
-    let right = x + lineWidth
-    for (const word of value.trim().split(/\s+/)) {
-      const wordWidth = document.widthOfString(word)
-      if (right - wordWidth < x) break
-      document.text(word, right - wordWidth, y, { lineBreak: false })
-      right -= wordWidth + space
-    }
-  }
+  const text = (value: string, x: number, y: number, lineWidth: number) =>
+    drawPdfLine(document, value, x, y, lineWidth, arabic)
   document.rect(0, 0, width, 130).fill('#123526')
   document.font(latinArabicFont).fontSize(12).fillColor('#d3f567')
   text('SITEOPS', 42, 29, width - 84)
@@ -72,6 +54,126 @@ export async function serviceReportPdf(report: Entry, company: string, language:
   }
   document.fillColor('#4b6559').fontSize(9)
   text(labels.footer, 42, 277 + Math.ceil(metrics.length / 2) * 72, width - 84)
+  document.end()
+  return output
+}
+
+
+function pdfBuffer(document: PDFKit.PDFDocument) {
+  const chunks: Buffer[] = []
+  return new Promise<Buffer>((resolve, reject) => {
+    document.on('data', (chunk: Buffer) => chunks.push(chunk))
+    document.once('end', () => resolve(Buffer.concat(chunks)))
+    document.once('error', reject)
+  })
+}
+
+function drawPdfLine(document: PDFKit.PDFDocument, value: string, x: number, y: number, width: number, rtl: boolean) {
+  if (!rtl || !/\p{Script=Arabic}/u.test(value)) {
+    document.text(value, x, y, { width, align: rtl ? 'right' : 'left', lineBreak: false, ellipsis: true })
+    return
+  }
+  // Shape each Arabic word with the embedded font, then position words from right to left.
+  const space = document.widthOfString(' ')
+  let right = x + width
+  for (const word of value.trim().split(/\s+/)) {
+    const wordWidth = document.widthOfString(word)
+    if (right - wordWidth < x) break
+    document.text(word, right - wordWidth, y, { lineBreak: false })
+    right -= wordWidth + space
+  }
+}
+
+function wrappedLines(document: PDFKit.PDFDocument, value: string, width: number) {
+  const lines: string[] = []
+  let line = ''
+  for (const word of value.split(/\s+/)) {
+    const candidate = line ? line + ' ' + word : word
+    if (document.widthOfString(candidate) <= width) {
+      line = candidate
+      continue
+    }
+    if (line) lines.push(line)
+    line = ''
+    for (const character of word) {
+      if (line && document.widthOfString(line + character) > width) {
+        lines.push(line)
+        line = ''
+      }
+      line += character
+    }
+  }
+  if (line) lines.push(line)
+  return lines
+}
+
+export async function operationalReportPdf(
+  title: string, company: string, from: string, through: string, values: (string | number)[][], language: Locale,
+) {
+  const typeface = await font()
+  const rtl = language === 'ar'
+  const t = (value: string) => translate(language, value)
+  const margin = 36
+  const document = new PDFDocument({ size: 'A4', layout: 'landscape', margin, info: { Title: t(title), Author: company } })
+  const output = pdfBuffer(document)
+  const { width, height } = document.page
+  const contentWidth = width - margin * 2
+  const cellWidth = (contentWidth - 24) / 3
+  let y = 0
+  let page = 0
+  document.font(typeface)
+
+  function heading() {
+    page++
+    document.rect(0, 0, width, 96).fill('#123526')
+    document.fontSize(10).fillColor('#d3f567')
+    drawPdfLine(document, 'SITEOPS', margin, 12, contentWidth, rtl)
+    document.fontSize(20).fillColor('#fff')
+    drawPdfLine(document, t(title), margin, 29, contentWidth, rtl)
+    document.fontSize(10)
+    drawPdfLine(document, company, margin, 57, contentWidth, rtl)
+    drawPdfLine(document, from + ' – ' + through, margin, 73, contentWidth, rtl)
+    drawPdfLine(document, String(page), margin, 12, contentWidth, !rtl)
+    y = 112
+  }
+  function ensureSpace(needed: number) {
+    if (y + needed <= height - margin) return
+    document.addPage()
+    heading()
+  }
+
+  heading()
+  const [columns, ...rows] = values
+  if (!rows.length) drawPdfLine(document, t('No records found'), margin, y, contentWidth, rtl)
+  for (const [index, row] of rows.entries()) {
+    ensureSpace(63)
+    document.roundedRect(margin, y, contentWidth, 20, 4).fill('#edf4f0')
+    document.fillColor('#123526').fontSize(10)
+    drawPdfLine(document, String(index + 1), margin + 8, y + 4, contentWidth - 16, rtl)
+    y += 27
+    for (let offset = 0; offset < columns.length; offset += 3) {
+      const labels = columns.slice(offset, offset + 3)
+      document.fontSize(9)
+      const cells = labels.map((_, column) => wrappedLines(document, String(row[offset + column] ?? '') || '—', cellWidth))
+      const lineCount = Math.max(...cells.map(lines => lines.length))
+      for (let line = 0; line < lineCount; line++) {
+        const labelLine = line === 0 || y + 12 > height - margin
+        ensureSpace(labelLine ? 26 : 12)
+        labels.forEach((label, column) => {
+          const x = margin + (rtl ? 2 - column : column) * (cellWidth + 12)
+          if (labelLine) {
+            document.fontSize(8).fillColor('#4b6559')
+            drawPdfLine(document, t(String(label)), x, y, cellWidth, rtl)
+          }
+          document.fontSize(9).fillColor('#123526')
+          drawPdfLine(document, cells[column][line] ?? '', x, y + (labelLine ? 12 : 0), cellWidth, rtl)
+        })
+        y += labelLine ? 24 : 12
+      }
+      y += 4
+    }
+    y += 5
+  }
   document.end()
   return output
 }
