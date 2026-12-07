@@ -285,6 +285,19 @@ test('one-time invitations, authenticator, and platform access', async () => {
   assert.equal((await owner.platform({ action: 'set-plan', tenant: operator.tenant, plan: 'Business', code })).status, 401)
   const data = await (await owner.platform()).json()
   assert.equal(data.tenants.find(item => item.id === operator.tenant).plan, 'Professional')
+  const overrides = { action: 'set-entitlements', tenant: operator.tenant, siteLimit: '1', employeeLimit: '0', customerReports: 'no', intelligence: 'yes' }
+  assert.equal((await invited.platform({ ...overrides, code })).status, 403)
+  assert.equal((await owner.platform({ ...overrides, code })).status, 401)
+  assert.equal((await owner.platform({ ...overrides, code: authenticatorCode(secret, 1) })).status, 200)
+  const state = (await (await owner.get()).json()).subscription
+  assert.deepEqual([state.plan, state.sites, state.employees, state.customerReports, state.intelligence], ['Professional', 1, 0, false, true])
+  const customer = (await owner.send({ action: 'create', module: 'customers', title: 'Limit customer', contact: 'Example', email: 'limit-contact@example.test' })).id
+  const site = { action: 'create', module: 'sites', title: 'First site', customer, kind: 'Site' }
+  await owner.send(site)
+  await owner.send({ ...site, title: 'Second site' }, 409)
+  await owner.send({ action: 'publish-report' }, 403)
+  await owner.send({ action: 'insight', mode: 'supplies' })
+
 })
 
 test('typed checklists, independent weighted reinspection, schedule closures and stock transfer', async () => {

@@ -25,8 +25,9 @@ export function GET(request: NextRequest) {
   try {
     operator(request)
     return json({
-      tenants: db.prepare(`SELECT t.id,t.name,COALESCE(s.plan,'Starter') AS plan,s.trial_end AS "trialEnd",COALESCE(b.enabled,0) AS "recurringBilling", COALESCE(r.rate_basis_points,0) AS "taxRate"
-        FROM tenants t LEFT JOIN subscriptions s ON s.tenant=t.id LEFT JOIN recurring_billing b ON b.tenant=t.id LEFT JOIN billing_tax_rules r ON r.tenant=t.id WHERE t.demo=0 ORDER BY t.name LIMIT 500`).all(),
+      tenants: db.prepare(`SELECT t.id,t.name,COALESCE(s.plan,'Starter') AS plan,s.trial_end AS "trialEnd",COALESCE(b.enabled,0) AS "recurringBilling", COALESCE(r.rate_basis_points,0) AS "taxRate",
+        e.site_limit AS "siteLimit",e.employee_limit AS "employeeLimit",e.customer_reports AS "customerReports",e.intelligence
+        FROM tenants t LEFT JOIN subscriptions s ON s.tenant=t.id LEFT JOIN recurring_billing b ON b.tenant=t.id LEFT JOIN billing_tax_rules r ON r.tenant=t.id LEFT JOIN subscription_entitlements e ON e.tenant=t.id WHERE t.demo=0 ORDER BY t.name LIMIT 500`).all(),
       invoices: db.prepare(`SELECT i.id,t.name,i.plan,i.amount_minor AS amount,i.period,i.paid,i.reference,COALESCE(x.tax_minor,0) AS tax
         FROM invoices i JOIN tenants t ON t.id=i.tenant LEFT JOIN invoice_tax x ON x.invoice=i.id ORDER BY i.issued DESC LIMIT 500`).all(),
     })
@@ -69,6 +70,23 @@ export async function POST(request: NextRequest) {
         return
       }
       requireThat(typeof body.tenant === 'string' && db.prepare('SELECT 1 FROM tenants WHERE id=? AND demo=0').get(body.tenant), 'Workspace unavailable.', 404)
+      if (body.action === 'set-entitlements') {
+        const limit = (value: unknown) => {
+          if (value === '') return null
+          requireThat(typeof value === 'string' && /^\d{1,8}$/.test(value), 'Enter a non-negative whole number or leave the limit blank.')
+          return Number(value)
+        }
+        const flag = (value: unknown) => {
+          requireThat(value === '' || value === 'yes' || value === 'no', 'Choose a feature setting.')
+          return value === '' ? null : Number(value === 'yes')
+        }
+        db.prepare(`INSERT INTO subscription_entitlements VALUES(?,?,?,?,?)
+          ON CONFLICT(tenant) DO UPDATE SET site_limit=excluded.site_limit,employee_limit=excluded.employee_limit,
+          customer_reports=excluded.customer_reports,intelligence=excluded.intelligence`)
+          .run(body.tenant, limit(body.siteLimit), limit(body.employeeLimit), flag(body.customerReports), flag(body.intelligence))
+        audit(body.tenant, user.id, 'plan:entitlements-updated', body.tenant)
+        return
+      }
       if (body.action === 'billing-tax') {
         requireThat(typeof body.rate === 'string' && /^\d{1,3}(\.\d{1,2})?$/.test(body.rate), 'Enter a tax rate with up to two decimal places.')
         const rate = minorUnits(body.rate)

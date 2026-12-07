@@ -1,6 +1,14 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  'Workspace entitlements': 'صلاحيات وميزات مساحة العمل',
+  'Site limit': 'الحد الأقصى للمواقع',
+  'Employee limit': 'الحد الأقصى للموظفين',
+  'Plan default': 'الإعداد الافتراضي للخطة',
+  'Customer report publishing': 'نشر تقارير العملاء',
+  'Save entitlements': 'حفظ الصلاحيات والميزات',
+  'Publishing customer reports is unavailable for this workspace.': 'نشر تقارير العملاء غير متاح لمساحة العمل هذه.',
+  'Operations intelligence is unavailable for this workspace.': 'تحليل العمليات غير متاح لمساحة العمل هذه.',
   'Start request': 'بدء معالجة الطلب',
   'Close request': 'إغلاق الطلب',
   'Assigned employee': 'الموظف المكلّف',

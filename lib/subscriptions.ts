@@ -13,7 +13,16 @@ export function subscription(tenant: string, demo: number) {
   const row = db.prepare('SELECT plan, trial_end AS "trialEnd" FROM subscriptions WHERE tenant=?').get(tenant) as { plan: Plan; trialEnd: number | null } | undefined
   const trial = !!row?.trialEnd && row.trialEnd > Date.now()
   const plan = demo || trial ? 'Business' : row?.plan ?? 'Starter'
-  return { plan, ...plans[plan], trialEnd: row?.trialEnd ?? null, trial }
+  const override = demo ? undefined : db.prepare(
+    'SELECT site_limit, employee_limit, customer_reports, intelligence FROM subscription_entitlements WHERE tenant=?'
+  ).get(tenant)
+  return {
+    plan, ...plans[plan], trialEnd: row?.trialEnd ?? null, trial,
+    sites: Number(override?.site_limit ?? plans[plan].sites),
+    employees: Number(override?.employee_limit ?? plans[plan].employees),
+    customerReports: override?.customer_reports == null ? plan !== 'Starter' : Number(override.customer_reports) === 1,
+    intelligence: override?.intelligence == null ? plan === 'Business' : Number(override.intelligence) === 1,
+  }
 }
 
 export function issueMonthlyInvoice(tenant: string, period: string, plan: Plan, actor: string) {

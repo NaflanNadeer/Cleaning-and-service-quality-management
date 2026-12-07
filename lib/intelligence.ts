@@ -36,7 +36,7 @@ function metrics(rows: Entry[], today: string) {
 
 export async function insight(user: Actor, input: unknown, polish: boolean) {
   requireThat(isManager(user), 'Permission denied.', 403)
-  requireThat(subscription(user.tenant, user.demo).plan === 'Business', 'Operations intelligence requires the Business plan.', 403)
+  requireThat(subscription(user.tenant, user.demo).intelligence, 'Operations intelligence is unavailable for this workspace.', 403)
   requireThat(typeof input === 'string' && Object.hasOwn(insightModes, input), 'Choose an analysis.')
   const mode = input as InsightMode
   const today = qatarDate()

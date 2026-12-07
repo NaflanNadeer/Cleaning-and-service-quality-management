@@ -695,7 +695,7 @@ export function provision(user: Actor, input: Record<string, unknown>, invite = 
 
 export function publishReport(user: Actor, input: Record<string, unknown>) {
   requireThat(isManager(user), 'Permission denied.', 403)
-  requireThat(subscription(user.tenant, user.demo).plan !== 'Starter', 'Publishing customer reports requires Professional or Business.', 403)
+  requireThat(subscription(user.tenant, user.demo).customerReports, 'Publishing customer reports is unavailable for this workspace.', 403)
   const { site, start, end } = input
   requireThat(typeof site === 'string' && typeof start === 'string' && typeof end === 'string', 'Select a location and reporting period.')
   assertDate(start)

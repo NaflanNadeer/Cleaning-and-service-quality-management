@@ -44,6 +44,13 @@ const schema = `
     amount_minor INTEGER NOT NULL CHECK(amount_minor>0), period TEXT NOT NULL, issued TEXT NOT NULL,
     paid TEXT, reference TEXT, UNIQUE(tenant,period)
   );
+  CREATE TABLE IF NOT EXISTS subscription_entitlements(
+    tenant TEXT PRIMARY KEY REFERENCES tenants(id),
+    site_limit INTEGER CHECK(site_limit>=0),
+    employee_limit INTEGER CHECK(employee_limit>=0),
+    customer_reports INTEGER CHECK(customer_reports IN (0,1)),
+    intelligence INTEGER CHECK(intelligence IN (0,1))
+  );
   CREATE TABLE IF NOT EXISTS billing_tax_rules(
     tenant TEXT PRIMARY KEY REFERENCES tenants(id), rate_basis_points INTEGER NOT NULL CHECK(rate_basis_points>=0)
   );
