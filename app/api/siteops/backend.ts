@@ -20,7 +20,7 @@ import QRCode from 'qrcode'
 import sharp from 'sharp'
 import { actor, hash, matches, passwordHash, startSession } from '../../../lib/auth'
 import { add, audit, db, entries, entry, transaction } from '../../../lib/db'
-import { accessible, accountPermissions, assignAccountRole, assignRequest, recordRequestFeedback, saveCustomRole, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, recordSupplierRefund, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, notifySiteSupervisors, validateWorkChecklist, reviewFieldEvidence, visible, voidCostAllocation, allocateShiftLabour } from '../../../lib/operations'
+import { accessible, accountPermissions, assignAccountRole, assignRequest, recordRequestFeedback, saveCustomRole, adjustStock, amendContract, assignTrainingBatch, assignWork, assessTraining, create, exceptSla, generate, isManager, isSiteSupervisor, provision, publishReport, recordReceipt, recordPurchaseReturn, recordSupplierInvoice, recordSupplierRefund, markSupplierInvoicePaid, renewContract, Rejected, requireThat, reviseChecklist, reviseSafetyDocument, rotateQr, seedDemo, transferStock, transition, notifySiteSupervisors, validateWorkChecklist, reviewFieldEvidence, visible, voidCostAllocation, allocateShiftLabour, allocateContractOverhead } from '../../../lib/operations'
 
 import { contractMetrics, previousReportingMonth } from '../../../lib/contract-metrics'
 import { qatarDate } from '../../../lib/catalog'
@@ -604,6 +604,7 @@ export async function POST(req: NextRequest) {
       requireThat(user.id === requestUser.id, 'Workspace changed in another tab. Reopen this page.', 409)
       switch (action) {
         case 'create': return { id: create(user, String(body.module), body) }
+        case 'allocate-contract-overhead': return { ids: allocateContractOverhead(user, body) }
         case 'allocate-shift-labour': return { id: allocateShiftLabour(user, id, body.hourlyRate) }
         case 'void-invoice-allocation': voidCostAllocation(user, id, body.reason); break
         case 'status':

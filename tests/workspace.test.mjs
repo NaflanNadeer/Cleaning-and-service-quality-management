@@ -1186,6 +1186,21 @@ test('contract receipts are idempotent and integration exports are isolated', as
   const labourReport = await (await finance.get('?contract-report=contribution&month=' + month)).text()
   assert.match(labourReport, /,193\.2,/)
   await finance.send({ action: 'void-invoice-allocation', id: labourEntry.id, reason: 'Rate correction' })
+  const overheadContract = await create('contracts', { title: 'Shared overhead contract', site, start: date, end: date, target: '90', amount: '1000.00', scope: 'Cleaning' })
+  await owner.send({ action: 'status', id: overheadContract, status: 'Active' })
+  const overhead = { action: 'allocate-contract-overhead', contracts: [contract, overheadContract], reference: 'OH-01', amount: '10.01', date }
+  await second.send(overhead, 404)
+  await finance.send({ ...overhead, contracts: [contract, contract] }, 400)
+  const { ids } = await finance.send(overhead)
+  assert.deepEqual((await finance.send({ ...overhead, contracts: [...overhead.contracts].reverse() })).ids, ids)
+  await finance.send({ ...overhead, amount: '10.02' }, 409)
+  const costs = (await (await finance.get()).json()).entries.filter(row => ids.includes(row.id))
+  assert.deepEqual(costs.map(row => row.data.amount).sort(), ['5.00', '5.01'])
+  assert.ok(costs.every(row => row.data.category === 'Overhead'))
+  await finance.send({ action: 'void-invoice-allocation', id: ids[0], reason: 'Reverse shared overhead' })
+  const voided = (await (await finance.get()).json()).entries.filter(row => ids.includes(row.id))
+  assert.equal(voided.length, 2)
+  assert.ok(voided.every(row => row.status === 'Voided' && row.data.voidReason === 'Reverse shared overhead'))
   assert.equal((await (await second.get(driversPath)).json()).contracts.length, 0)
 
   const payment = { action: 'create', module: 'contract-receipts', title: 'PAY-01', contract, date, amount: '100.00' }

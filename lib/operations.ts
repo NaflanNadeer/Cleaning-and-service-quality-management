@@ -470,20 +470,65 @@ export function allocateShiftLabour(user: Actor, id: string, hourlyRate: unknown
   return cost
 }
 
+export function allocateContractOverhead(user: Actor, input: Record<string, unknown>) {
+  requireThat(isManager(user) || workspaceRole(user) === 'finance-officer', 'Permission denied.', 403)
+  const { date, amount, reference, contracts } = input
+  requireThat(typeof date === 'string' && typeof reference === 'string' && reference.trim() && reference.trim().length <= 120 &&
+    typeof amount === 'string' && /^\d{1,8}(\.\d{1,2})?$/.test(amount), 'Enter an overhead reference, date and QAR amount.')
+  assertDate(date)
+  requireThat(date <= qatarDate(), 'Overhead cannot be posted in the future.')
+  requireThat(Array.isArray(contracts) && contracts.length >= 2 && contracts.length <= 100 &&
+    contracts.every(id => typeof id === 'string') && new Set(contracts).size === contracts.length,
+    'Select two to 100 distinct contracts.')
+  const ids: string[] = [...contracts].sort()
+  const total = minorUnits(amount)
+  requireThat(total >= ids.length, 'Include at least one dirham for each contract.')
+  const key = reference.trim().toLowerCase()
+  const existing = entries(user.tenant).filter(row => row.kind === 'costs' && row.data.date === date && row.data.overheadReference === key)
+  if (existing.length) {
+    requireThat(existing.length === ids.length && existing.map(row => row.data.contract).sort().every((id, index) => id === ids[index]) &&
+      existing.every(row => Number(row.data.overheadPoolMinor) === total), 'This overhead reference is already used.', 409)
+    const previous = new Map(existing.map(row => [row.data.contract, row.id]))
+    return ids.map(id => previous.get(id)!)
+  }
+  for (const id of ids) {
+    const contract = accessible(user, id)
+    requireThat(contract.kind === 'contracts' && ['Active', 'Expired'].includes(contract.status) &&
+      contract.data.start <= date && contract.data.end >= date &&
+      (!contract.data.supersededFrom || date < contract.data.supersededFrom), 'Every selected contract must cover the overhead date.')
+  }
+  const quotient = Math.floor(total / ids.length)
+  return ids.map((id, index) => {
+    const share = quotient + Number(index < total % ids.length)
+    const cost = add(user.tenant, 'costs', 'Shared overhead · ' + reference.trim(), 'Recorded', {
+      contract: id, date, category: 'Overhead', amount: (share / 100).toFixed(2),
+      overheadReference: key, overheadPoolMinor: String(total),
+    })
+    audit(user.tenant, user.id, 'cost:overhead-allocated', cost)
+    return cost
+  })
+}
+
 export function voidCostAllocation(user: Actor, id: string, reason: unknown) {
   requireThat(isManager(user) || workspaceRole(user) === 'finance-officer', 'Permission denied.', 403)
   const allocation = accessible(user, id)
-  requireThat(allocation.kind === 'costs' && (allocation.data.supplierInvoice || allocation.data.sourceShift), 'Choose a cost allocation.')
+  requireThat(allocation.kind === 'costs' && (allocation.data.supplierInvoice || allocation.data.sourceShift || allocation.data.overheadReference), 'Choose a cost allocation.')
   requireThat(typeof reason === 'string' && reason.trim() && reason.trim().length <= 250, 'Enter a reason.')
   if (allocation.status === 'Voided') {
     requireThat(allocation.data.voidReason === reason.trim(), 'This allocation was already voided.', 409)
     return
   }
-  allocation.status = 'Voided'
-  allocation.data.voidReason = reason.trim()
-  allocation.data.voidedAt = new Date().toISOString()
-  update(user.tenant, allocation)
-  audit(user.tenant, user.id, 'cost:allocation-voided', allocation.id)
+  const affected = allocation.data.overheadReference ? entries(user.tenant).filter(row =>
+    row.kind === 'costs' && row.data.date === allocation.data.date &&
+    row.data.overheadReference === allocation.data.overheadReference) : [allocation]
+  const voidedAt = new Date().toISOString()
+  for (const row of affected) {
+    row.status = 'Voided'
+    row.data.voidReason = reason.trim()
+    row.data.voidedAt = voidedAt
+    update(user.tenant, row)
+    audit(user.tenant, user.id, 'cost:allocation-voided', row.id)
+  }
 }
 
 export function transition(user: Actor, id: string, target: unknown, input: Record<string, unknown>) {

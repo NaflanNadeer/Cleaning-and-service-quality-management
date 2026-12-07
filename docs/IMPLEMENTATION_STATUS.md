@@ -48,7 +48,7 @@ These are rounded engineering estimates of completion within each workstream. Th
 | External sign-in | 65% | Verify live Google consent, linking and callbacks. Build additional identity providers. |
 | Direct accounting and Saqrih integrations | 50% | Verify Xero bill synchronization with a real connection, add accounting connectors, and connect the Compliance feed and Quotation Studio to their target products. |
 | Forecasting | 70% | Compare the last completed month against estimates derived from costs known at that time. Tune assumptions and validate accuracy on real workspace data. |
-| Profitability accounting | 80% | Add overhead allocation and verify contract cost reconciliation against real accounts. |
+| Profitability accounting | 88% | Verify labour, overhead and supplier invoice allocation and reconciliation against real accounts. Shared overhead supports equal allocation across eligible contracts with audited batch reversal. |
 | Automated billing and payments | 80% | Verify Stripe onboarding and collection end to end, and add jurisdiction-specific tax automation. |
 | Automated WhatsApp and web push | 0% | Build the optional provider channels. Manual WhatsApp sharing, in-app alerts and SMTP delivery are available. |
 | Platform admin tools | 75% | Complete additional operator workflows beyond workspace quotas, entitlements, invoicing and recovery. |

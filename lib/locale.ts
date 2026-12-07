@@ -1,6 +1,16 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "Allocate shared overhead": "تخصيص التكاليف العامة المشتركة",
+  "Overhead reference": "مرجع التكاليف العامة",
+  "The cost is divided equally across the selected contracts.": "توزّع التكلفة بالتساوي على العقود المحددة.",
+  "Voiding this entry voids the entire shared overhead allocation.": "إلغاء هذا القيد يلغي تخصيص التكاليف العامة المشترك بالكامل.",
+  "Enter an overhead reference, date and QAR amount.": "أدخل مرجع التكاليف العامة وتاريخها ومبلغها بالريال القطري.",
+  "Overhead cannot be posted in the future.": "لا يمكن تسجيل تكاليف عامة بتاريخ مستقبلي.",
+  "Select two to 100 distinct contracts.": "اختر عقدين مختلفين على الأقل وحتى ١٠٠ عقد.",
+  "Include at least one dirham for each contract.": "خصّص درهماً واحداً على الأقل لكل عقد.",
+  "This overhead reference is already used.": "مرجع التكاليف العامة مستخدم بالفعل.",
+  "Every selected contract must cover the overhead date.": "يجب أن يغطي كل عقد محدد تاريخ التكاليف العامة.",
   "Allocate shift labour": "تخصيص تكلفة عمل المناوبة",
   "Hourly labour rate (QAR)": "تكلفة ساعة العمل (ر.ق)",
   "View labour allocation": "عرض تخصيص تكلفة العمل",

@@ -666,13 +666,14 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         <button className="button secondary" disabled={busy}>{t('Allocate shift labour')}</button>
       </form>
     }
-    if (row.kind === 'costs' && (row.data.supplierInvoice || row.data.sourceShift)) {
+    if (row.kind === 'costs' && (row.data.supplierInvoice || row.data.sourceShift || row.data.overheadReference)) {
       if (row.status === 'Voided') return <p>{t('Void reason')} · {row.data.voidReason}</p>
       if (manager || user.role === 'finance-officer') return <form className="form action-form" onSubmit={event => {
         event.preventDefault()
         const { reason } = formValues(event.currentTarget)
         void run({ action: 'void-invoice-allocation', id: row.id, reason })
       }}>
+        {row.data.overheadReference && <p>{t('Voiding this entry voids the entire shared overhead allocation.')}</p>}
         <label>{t('Void reason')}<input name="reason" required maxLength={250} /></label>
         <button className="button secondary" disabled={busy}>{t('Void allocation')}</button>
       </form>
@@ -994,6 +995,24 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           const percentage = metrics.scheduled ? t('{percentage} · Target {target}', { percentage: Math.round(100 * metrics.onTime / metrics.scheduled) + '%', target: contract.data.target + '%' }) : '—'
           return <tr key={contract.id}><td>{contract.title}</td><td>{metrics.revenue === null ? '—' : currency(metrics.revenue / 100)}</td><td>{currency(metrics.cash / 100)}</td><td>{metrics.budget === null ? '—' : currency(metrics.budget / 100)}</td><td>{currency(metrics.costs / 100)}</td><td>{metrics.contribution === null ? '—' : currency(metrics.contribution / 100)}</td><td>{metrics.margin === null ? '—' : metrics.margin.toFixed(1) + '%'}</td><td>{percentage}</td><td>{displayDate(contract.data.end)}</td></tr>
         })}</tbody></table></div>{!rows('contracts').length && <div className="empty">{t('Add a contract to see financial records.')}</div>}</section></>}
+        {current === 'reports' && (manager || user.role === 'finance-officer') && <section className="panel operator-form">
+          <h2>{t('Allocate shared overhead')}</h2>
+          <form className="form" onSubmit={event => {
+            event.preventDefault()
+            const form = new FormData(event.currentTarget)
+            void run({ action: 'allocate-contract-overhead', ...Object.fromEntries(form), contracts: form.getAll('contracts') })
+          }}>
+            <label>{t('Overhead reference')}<input name="reference" required maxLength={120} /></label>
+            <label>{t('Incurred date')}<input name="date" type="date" required defaultValue={today} max={today} /></label>
+            <label>{t('Cost (QAR)')}<input name="amount" inputMode="decimal" required maxLength={11} /></label>
+            <label>{t('Contracts')}<select name="contracts" multiple required>
+              {rows('contracts').filter(row => ['Active', 'Expired'].includes(row.status)).map(row =>
+                <option value={row.id} key={row.id}>{row.title} · {row.data.start} – {row.data.end}</option>)}
+            </select></label>
+            <p>{t('The cost is divided equally across the selected contracts.')}</p>
+            <button className="button secondary" disabled={busy}>{t('Allocate shared overhead')}</button>
+          </form>
+        </section>}
         {current === 'reports' && (manager || user.role === 'finance-officer') && <ContractForecast locale={locale} account={user.id} />}
         {current === 'reports' && (manager || user.role === 'finance-officer') && <ContractDrivers month={reportMonth} locale={locale} account={user.id} />}
         {current === 'service-reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> {t('SERVICE PERFORMANCE')}</div><h1>{t('Service reports')}</h1><p>{t('Published service summaries for customer locations.')}</p></div>{manager && subscription?.customerReports && <button className="button primary" onClick={() => open('publish-report')}><Plus size={18} /> Publish report</button>}</div><section className="panel table-panel">{rows('service-reports').length ? <div className="table-scroll"><table><thead><tr><th>{t('Location')}</th><th>{t('Period')}</th><th>{t('Work completed')}</th><th>{t('Inspections')}</th><th>{t('Quality score')}</th><th>{t('SLA compliance')}</th><th>{t('Download')}</th></tr></thead><tbody>{rows('service-reports').map(report => <tr key={report.id}><td>{report.data.location}</td><td>{displayDate(report.data.start)} – {displayDate(report.data.end)}</td><td>{report.data.completed} / {report.data.scheduled}</td><td>{report.data.inspections}</td><td>{report.data.average}</td><td>{report.data.slaMet === undefined ? '—' : t('Met') + ' ' + report.data.slaMet + ' · ' + t('Missed') + ' ' + report.data.slaMissed}</td><td><a className="button secondary" href={endpoint + '?report-pdf=' + encodeURIComponent(report.id) + '&language=' + locale}><ArrowDownToLine size={15} /> PDF</a> {manager && <a className="button secondary" target="_blank" rel="noopener noreferrer" href={'https://wa.me/?text=' + encodeURIComponent(t('A service report is available for {period}. Sign in to SiteOps to view it.', { period: displayDate(report.data.start) + ' – ' + displayDate(report.data.end) }))}>{t('Share via WhatsApp')}</a>}</td></tr>)}</tbody></table></div> : <div className="empty"><FileCheck2 size={26} /><strong>{t('No published reports')}</strong></div>}</section></>}
