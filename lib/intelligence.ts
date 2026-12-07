@@ -4,6 +4,7 @@ import { db, entries, transaction } from './db'
 import { isManager, requireThat } from './operations'
 import type { Actor } from './auth'
 import { subscription } from './subscriptions'
+import { supplyForecast } from './supply-forecast'
 
 import { insightModes, type InsightMode } from './insight-modes'
 type SiteInsight = { location: string; scheduled: number; completed: number; overdue: number; failures: number; corrections: number; urgent: number; lowStock: number }
@@ -40,7 +41,11 @@ export async function insight(user: Actor, input: unknown, polish: boolean) {
   requireThat(typeof input === 'string' && Object.hasOwn(insightModes, input), 'Choose an analysis.')
   const mode = input as InsightMode
   const today = qatarDate()
-  const sites = metrics(entries(user.tenant), today)
+  const rows = entries(user.tenant)
+  if (mode === 'supply-forecast') {
+    return { asOf: today, summary: '', generated: false, mode, sites: [], matching: 0, supply: supplyForecast(rows, today) }
+  }
+  const sites = metrics(rows, today)
   const attention = (site: SiteInsight) => site.overdue + site.failures + site.corrections + site.urgent + site.lowStock
   const ranked = sites.filter(site => {
     switch (mode) {

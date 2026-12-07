@@ -1,6 +1,14 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "No recorded consumption": "لا يوجد استهلاك مسجّل",
+  "Estimated usage": "الاستهلاك المقدّر",
+  "On order": "الكمية قيد الطلب",
+  "Minimum stock": "الحد الأدنى للمخزون",
+  "On hand": "المتوفر في المخزون",
+  "Additional units assume that open orders arrive during the forecast period and include the minimum stock level.": "تفترض الكمية الإضافية وصول الطلبات المفتوحة خلال فترة التوقع، وتشمل الحد الأدنى للمخزون.",
+  "Uses consumption from the 30 completed Qatar calendar days before {date}.": "يستند التقدير إلى الاستهلاك خلال آخر ٣٠ يومًا مكتملًا بتوقيت قطر قبل {date}.",
+  "30-day supply forecast": "توقعات المستلزمات لمدة ٣٠ يومًا",
   "On time": "في الموعد",
   "Shift": "المناوبة",
   "Date": "التاريخ",

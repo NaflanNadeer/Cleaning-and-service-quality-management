@@ -649,16 +649,34 @@ test('operations intelligence is tenant-scoped and works with no external provid
   await workspace.send({ action: 'register', name: 'Analysis workspace', email: 'analysis-owner@example.test', password })
   const customer = (await workspace.send({ action: 'create', module: 'customers', title: 'Analysis customer', contact: 'Test contact', email: 'analysis-contact@example.test' })).id
   const site = (await workspace.send({ action: 'create', module: 'sites', title: 'Analysis site', kind: 'Site', customer })).id
-  await workspace.send({ action: 'create', module: 'inventory', title: 'Gloves', unit: 'box', quantity: '1', minimum: '5', site })
+  const { id: gloves } = await workspace.send({ action: 'create', module: 'inventory', title: 'Gloves', unit: 'box', quantity: '1', minimum: '5', site })
   const { insight } = await workspace.send({ action: 'insight', mode: 'supplies' })
   assert.equal(insight.generated, false)
   assert.equal(insight.matching, 1)
   assert.equal(insight.sites[0].location, 'Analysis site')
   assert.equal(insight.sites[0].lowStock, 1)
+
+  const forecast = async () => (await workspace.send({ action: 'insight', mode: 'supply-forecast', polish: true })).insight
+  assert.equal((await forecast()).supply.supplies[0].forecast, null)
+  await workspace.send({ action: 'stock', id: gloves, amount: -1, reason: 'Used on shift', movement: 'consumption' })
+  const stockMovement = (await (await workspace.get()).json()).entries.find(row => row.kind === 'stock-movement' && row.data.item === gloves)
+  await fixture('UPDATE entries SET created=? WHERE id=? RETURNING id', new Date(Date.now() - 86_400_000).toISOString(), stockMovement.id)
+  await workspace.send({ action: 'stock', id: gloves, amount: 2, reason: 'Stock count correction' })
+  const { id: supplier } = await workspace.send({ action: 'create', module: 'suppliers', title: 'Analysis supplier', contact: 'Contact', email: 'analysis-supply@example.test' })
+  const { id: order } = await workspace.send({ action: 'create', module: 'purchase-orders', title: 'Analysis PO', supplier, item: gloves, quantity: '2', unitCost: '1.00', date: (await forecast()).asOf })
+  assert.equal((await forecast()).supply.supplies[0].onOrder, 0)
+  await workspace.send({ action: 'status', id: order, status: 'Ordered' })
+  const result = await forecast()
+  assert.equal(result.generated, false)
+  assert.deepEqual(result.supply.supplies[0], {
+    id: gloves, item: 'Gloves', site: 'Analysis site', unit: 'box',
+    onHand: 2, minimum: 5, onOrder: 2, forecast: 1, additional: 2,
+  })
   await workspace.send({ action: 'insight', mode: '__proto__' }, 400)
   const other = client()
   await other.send({ action: 'register', name: 'Unrelated analysis workspace', email: 'other-analysis@example.test', password })
   assert.equal((await other.send({ action: 'insight', mode: 'supplies' })).insight.matching, 0)
+  assert.deepEqual((await other.send({ action: 'insight', mode: 'supply-forecast' })).insight.supply.supplies, [])
 })
 
 test('contract SLA snapshots responses, exceptions and quality without exposing them to customers', async () => {

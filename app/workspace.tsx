@@ -259,6 +259,7 @@ type Insight = {
   summary: string
   generated: boolean
   matching: number
+  supply?: ReturnType<typeof import('../lib/supply-forecast').supplyForecast>
   sites: { location: string; scheduled: number; completed: number; overdue: number; failures: number; corrections: number; urgent: number; lowStock: number }[]
 }
 type Payload = Record<string, unknown> | FormData
@@ -962,17 +963,28 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         {current === 'reports' && (manager || user.role === 'finance-officer') && <ContractForecast locale={locale} account={user.id} />}
         {current === 'reports' && (manager || user.role === 'finance-officer') && <ContractDrivers month={reportMonth} locale={locale} account={user.id} />}
         {current === 'service-reports' && <><div className="page-heading"><div><div className="eyebrow"><i /> {t('SERVICE PERFORMANCE')}</div><h1>{t('Service reports')}</h1><p>{t('Published service summaries for customer locations.')}</p></div>{manager && subscription?.customerReports && <button className="button primary" onClick={() => open('publish-report')}><Plus size={18} /> Publish report</button>}</div><section className="panel table-panel">{rows('service-reports').length ? <div className="table-scroll"><table><thead><tr><th>{t('Location')}</th><th>{t('Period')}</th><th>{t('Work completed')}</th><th>{t('Inspections')}</th><th>{t('Quality score')}</th><th>{t('SLA compliance')}</th><th>{t('Download')}</th></tr></thead><tbody>{rows('service-reports').map(report => <tr key={report.id}><td>{report.data.location}</td><td>{displayDate(report.data.start)} – {displayDate(report.data.end)}</td><td>{report.data.completed} / {report.data.scheduled}</td><td>{report.data.inspections}</td><td>{report.data.average}</td><td>{report.data.slaMet === undefined ? '—' : t('Met') + ' ' + report.data.slaMet + ' · ' + t('Missed') + ' ' + report.data.slaMissed}</td><td><a className="button secondary" href={endpoint + '?report-pdf=' + encodeURIComponent(report.id) + '&language=' + locale}><ArrowDownToLine size={15} /> PDF</a> {manager && <a className="button secondary" target="_blank" rel="noopener noreferrer" href={'https://wa.me/?text=' + encodeURIComponent(t('A service report is available for {period}. Sign in to SiteOps to view it.', { period: displayDate(report.data.start) + ' – ' + displayDate(report.data.end) }))}>{t('Share via WhatsApp')}</a>}</td></tr>)}</tbody></table></div> : <div className="empty"><FileCheck2 size={26} /><strong>{t('No published reports')}</strong></div>}</section></>}
-        {current === 'intelligence' && <><div className="page-heading"><div><div className="eyebrow"><i /> {t('MANAGEMENT')}</div><h1>Operations intelligence</h1><p>{t('Analyze actual workload, service quality and stock levels across your locations.')}</p></div></div>
+        {current === 'intelligence' && <><div className="page-heading"><div><div className="eyebrow"><i /> {t('MANAGEMENT')}</div><h1>{t('Operations intelligence')}</h1><p>{t('Analyze actual workload, service quality and stock levels across your locations.')}</p></div></div>
           {subscription?.intelligence ? <section className="panel operator-form"><h2>{t('Run an analysis')}</h2><form className="form" onSubmit={event => {
             event.preventDefault()
             const form = formValues(event.currentTarget)
             setInsight(undefined)
             void run({ action: 'insight', mode: form.mode, polish: form.polish === 'on' }, result => setInsight(result.insight as Insight), '')
-          }}><label>{t('Analysis')}<select name="mode">{Object.entries(insightModes).map(([key, title]) => <option key={key} value={key}>{title}</option>)}</select></label>
+          }}><label>{t('Analysis')}<select name="mode">{Object.entries(insightModes).map(([key, title]) => <option key={key} value={key}>{t(title)}</option>)}</select></label>
           {snapshot.aiPolish && <label className="check-label"><input name="polish" type="checkbox" /> Draft a summary using aggregate counts only</label>}
           <button className="button primary" disabled={busy}><Sparkles size={16} />{t('Run analysis')}</button></form></section>
           : <section className="panel operator-form"><h2>{t('Operations intelligence')}</h2><p>{t('Operations intelligence is unavailable for this workspace.')}</p></section>}
-          {insight && <section className="panel"><div className="panel-heading"><div><h2>{insight.generated ? 'Draft summary' : 'Summary'}</h2><p>{insight.asOf} · {insight.matching} matching locations</p></div></div>
+          {insight?.supply && <section className="panel table-panel">
+            <div className="panel-heading"><div><h2>{t('30-day supply forecast')}</h2><p>{t('Uses consumption from the 30 completed Qatar calendar days before {date}.', { date: displayDate(insight.asOf) })}</p></div></div>
+            <p className="operator-form">{t('Additional units assume that open orders arrive during the forecast period and include the minimum stock level.')}</p>
+            {insight.supply.supplies.length ? <div className="table-scroll"><table>
+              <thead><tr>{['Supply', 'Location', 'Unit', 'On hand', 'Minimum stock', 'On order', 'Estimated usage', 'Additional units'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
+              <tbody>{insight.supply.supplies.map(row => <tr key={row.id}>
+                <td>{row.item}</td><td>{row.site}</td><td>{row.unit}</td><td>{row.onHand}</td><td>{row.minimum}</td><td>{row.onOrder}</td>
+                <td>{row.forecast ?? t('No recorded consumption')}</td><td>{row.additional ?? '—'}</td>
+              </tr>)}</tbody>
+            </table></div> : <p className="empty">{t('No records found')}</p>}
+          </section>}
+          {insight && !insight.supply && <section className="panel"><div className="panel-heading"><div><h2>{insight.generated ? 'Draft summary' : 'Summary'}</h2><p>{insight.asOf} · {insight.matching} matching locations</p></div></div>
           <div className="operator-form"><p>{insight.summary}</p></div>
           {!!insight.sites.length && <div className="table-scroll"><table><thead><tr><th>{t('Location')}</th><th>{t('Scheduled')}</th><th>{t('Completed')}</th><th>{t('Overdue')}</th><th>{t('Failed inspections')}</th><th>{t('Overdue corrections')}</th><th>{t('Urgent requests')}</th><th>{t('Low-stock items')}</th></tr></thead>
           <tbody>{insight.sites.map((site, index) => <tr key={index}><td>{site.location}</td><td>{site.scheduled}</td><td>{site.completed}</td><td>{site.overdue}</td><td>{site.failures}</td><td>{site.corrections}</td><td>{site.urgent}</td><td>{site.lowStock}</td></tr>)}</tbody></table></div>}</section>}</>}
