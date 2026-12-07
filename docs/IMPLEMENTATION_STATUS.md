@@ -47,7 +47,7 @@ These are rounded engineering estimates of completion within each workstream. Th
 | Additional workforce languages | 0% | Select and implement the additional locales. |
 | External sign-in | 65% | Verify live Google consent, linking and callbacks. Build additional identity providers. |
 | Direct accounting and Saqrih integrations | 50% | Verify Xero bill synchronization with a real connection, add accounting connectors, and connect the Compliance feed and Quotation Studio to their target products. |
-| Forecasting | 60% | Validate the three-month forecast against actual operations and refine its assumptions. |
+| Forecasting | 70% | Compare the last completed month against estimates derived from costs known at that time. Tune assumptions and validate accuracy on real workspace data. |
 | Profitability accounting | 72% | Add labour and overhead allocation and validate the reconciliation workflow with real accounts. |
 | Automated billing and payments | 80% | Verify Stripe onboarding and collection end to end, and add jurisdiction-specific tax automation. |
 | Automated WhatsApp and web push | 0% | Build the optional provider channels. Manual WhatsApp sharing, in-app alerts and SMTP delivery are available. |

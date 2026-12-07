@@ -1336,6 +1336,24 @@ test('contract forecast prorates active revenue and estimates costs from complet
   assert.equal(first.revenue, Math.round(150000 * 15 / daysInFutureMonth))
   assert.equal(first.costs, 15000)
   assert.equal(second.coveredDays, 0)
+
+  const earlier = new Date(start + 'T00:00:00Z')
+  earlier.setUTCMonth(earlier.getUTCMonth() - 1)
+  const olderStart = earlier.toISOString().slice(0, 10)
+  earlier.setUTCMonth(earlier.getUTCMonth() + 1, 0)
+  const comparison = await create('contracts', { title: 'Historical comparison contract', site, start: olderStart, end: prior.toISOString().slice(0, 10), amount: '2000.00', target: '95', scope: 'Cleaning' })
+  await owner.send({ action: 'status', id: comparison, status: 'Active' })
+  const olderCost = await create('costs', { title: 'Known cost', contract: comparison, date: olderStart, amount: String(earlier.getUTCDate() * 5) })
+  await fixture('UPDATE entries SET created=? WHERE id=? RETURNING id', olderStart + 'T00:00:00.000Z', olderCost)
+  await create('costs', { title: 'Backfilled cost', contract: comparison, date: olderStart, amount: '500.00' })
+  await create('costs', { title: 'Recorded comparison cost', contract: comparison, date: start, amount: '100.00' })
+  const historical = await (await owner.get('?contract-report=forecast')).json()
+  assert.equal(historical.validationMonth, start.slice(0, 7))
+  assert.equal(historical.contracts.some(row => row.id === comparison), false)
+  assert.deepEqual(historical.validation.find(row => row.id === comparison), {
+    id: comparison, title: 'Historical comparison contract', estimate: historicalDays * 500, recorded: 10000,
+  })
+  assert.equal(historical.validation.find(row => row.id === contract).estimate, null)
 })
 
 

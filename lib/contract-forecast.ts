@@ -1,5 +1,5 @@
 import type { Entry } from './catalog'
-import { contractMetrics, previousReportingMonth } from './contract-metrics'
+import { contractMetrics, previousReportingMonth, qatarDay } from './contract-metrics'
 
 export function nextReportingMonth(month: string) {
   const date = new Date(month + '-01T00:00:00Z')
@@ -37,37 +37,61 @@ export function forecastContracts(contracts: Entry[], rows: Entry[], today: stri
     families.set(root.id, family)
   }
 
-  return { months, contracts: [...families].flatMap(([id, family]) => {
+  const validationMonth = history[0]
+  const validationHistory = [...history.slice(1), previousReportingMonth(history[2])]
+  const results = [...families].map(([id, family]) => {
     const issued = family.filter(contract => ['Active', 'Expired'].includes(contract.status))
-    const matchingCostRecords = (contract: Entry, month: string) => (ledger.get(contract.id) ?? []).filter(row => {
-      const { date } = row.data
-      return date.slice(0, 7) === month && date >= contract.data.start && date <= contract.data.end &&
-        (!contract.data.supersededFrom || date < contract.data.supersededFrom)
-    })
-    let observedDays = 0
-    let historicalCosts = 0
-    let observedMonths = 0
-    for (const month of history) {
-      let monthHasRecords = false
+    const monthly = (month: string, cutoff?: string, includeCosts = true) => {
+      let observedDays = 0
+      let recordedCosts = 0
+      let days = 0
+      let revenue = 0
       for (const contract of issued) {
-        const records = matchingCostRecords(contract, month)
-        if (!records.length) continue
-        const metrics = contractMetrics(contract, records, month, today)
-        if (!metrics.coveredDays) continue
-        observedDays += metrics.coveredDays
-        historicalCosts += metrics.costs
-        monthHasRecords = true
+        const costs = includeCosts ? (ledger.get(contract.id) ?? []).filter(row => {
+          const { date } = row.data
+          return date.slice(0, 7) === month && date >= contract.data.start && date <= contract.data.end &&
+            (!contract.data.supersededFrom || date < contract.data.supersededFrom) &&
+            (!cutoff || qatarDay(row.created) < cutoff)
+        }) : []
+        const metrics = contractMetrics(contract, costs, month, today)
+        days += metrics.coveredDays
+        revenue += metrics.revenue ?? 0
+        if (costs.length && metrics.coveredDays) {
+          observedDays += metrics.coveredDays
+          recordedCosts += metrics.costs
+        }
       }
-      if (monthHasRecords) observedMonths++
+      return { observedDays, recordedCosts, days, revenue }
     }
+    const costBasis = (periods: string[], cutoff?: string) => {
+      const observed = periods.map(period => monthly(period, cutoff)).filter(period => period.observedDays)
+      return {
+        days: observed.reduce((sum, period) => sum + period.observedDays, 0),
+        costs: observed.reduce((sum, period) => sum + period.recordedCosts, 0),
+        months: observed.length,
+      }
+    }
+    const basis = costBasis(history)
     const periods = months.map(month => {
-      const metrics = issued.map(contract => contractMetrics(contract, [], month, today)).filter(item => item.coveredDays)
-      const days = metrics.reduce((sum, item) => sum + item.coveredDays, 0)
-      const revenue = metrics.reduce((sum, item) => sum + (item.revenue ?? 0), 0)
-      const costs = days && observedDays ? Math.round(historicalCosts * days / observedDays) : null
+      const { days, revenue } = monthly(month, undefined, false)
+      const costs = days && basis.days ? Math.round(basis.costs * days / basis.days) : null
       return { month, coveredDays: days, revenue, costs, contribution: costs === null ? null : revenue - costs }
     })
-    if (!periods.some(period => period.coveredDays)) return []
-    return [{ id, title: versions.get(id)?.title ?? family[0].title, observedMonths, periods }]
-  }) }
+    const title = versions.get(id)?.title ?? family[0].title
+    const actual = monthly(validationMonth)
+    const prior = actual.days ? costBasis(validationHistory, validationMonth + '-01') : null
+    const validation = actual.days ? {
+      id, title,
+      estimate: prior?.days ? Math.round(prior.costs * actual.days / prior.days) : null,
+      recorded: actual.observedDays ? actual.recordedCosts : null,
+    } : null
+    return { forecast: { id, title, observedMonths: basis.months, periods }, validation }
+  })
+
+  return {
+    months,
+    contracts: results.map(result => result.forecast).filter(result => result.periods.some(period => period.coveredDays)),
+    validationMonth,
+    validation: results.flatMap(result => result.validation ? [result.validation] : []),
+  }
 }

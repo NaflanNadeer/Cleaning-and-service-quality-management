@@ -1,6 +1,9 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "Forecast check for the last completed month": "مقارنة التوقع لآخر شهر مكتمل",
+  "The estimate uses costs entered before the comparison month. The comparison reflects the contract dates and ledger currently on file.": "يستخدم التقدير التكاليف المسجّلة قبل شهر المقارنة. وتعكس المقارنة تواريخ العقود والسجل المالي المتاح حاليًا.",
+  "Estimate minus recorded costs": "الفرق بين التقدير والتكاليف المسجّلة",
   "Voided": "ملغى",
   "Void reason": "سبب الإلغاء",
   "Void allocation": "إلغاء التخصيص",
