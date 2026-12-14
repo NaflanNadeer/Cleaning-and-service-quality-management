@@ -1,6 +1,17 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "Microsoft sign-in": "تسجيل الدخول باستخدام Microsoft",
+  "Continue with Microsoft": "المتابعة باستخدام Microsoft",
+  "Link Microsoft account": "ربط حساب Microsoft",
+  "Microsoft account linked.": "تم ربط حساب Microsoft.",
+  "Unlink Microsoft": "إلغاء ربط Microsoft",
+  "Unlink this Microsoft account?": "هل تريد إلغاء ربط حساب Microsoft هذا؟",
+  "Microsoft sign-in failed. Link Microsoft from your profile first.": "تعذّر تسجيل الدخول. اربط حساب Microsoft من ملفك الشخصي أولًا.",
+  "Microsoft sign-in is unavailable.": "تسجيل الدخول باستخدام Microsoft غير متاح.",
+  "Microsoft sign-in expired.": "انتهت صلاحية تسجيل الدخول باستخدام Microsoft.",
+  "Microsoft account could not be linked.": "تعذّر ربط حساب Microsoft.",
+  "Microsoft account already linked.": "حساب Microsoft مرتبط بالفعل.",
   "Neon recovery settings": "إعدادات استعادة Neon",
   "Checking recovery settings…": "جارٍ التحقق من إعدادات الاستعادة…",
   "Check configured recovery window": "تحقق من نافذة الاستعادة المهيأة",

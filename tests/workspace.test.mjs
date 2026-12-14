@@ -50,7 +50,7 @@ before(async () => {
   }
   const { DATABASE_URL, POSTGRES_URL, STORAGE_DATABASE_URL, SITEOPS_BACKEND_URL, VERCEL, ...testEnvironment } = process.env
   server = spawn(process.execPath, ['--require', './tests/provider-fixtures.cjs', 'node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(port)], {
-    env: { ...testEnvironment, ...(pgUrl ? { DATABASE_URL: pgUrl.href, VERCEL: '1', CRON_SECRET: 'test-cron-secret', SITEOPS_NEON_API_KEY: 'synthetic-neon-key', SITEOPS_NEON_PROJECT_ID: 'siteops-test', SITEOPS_NEON_BRANCH_ID: 'br-test' } : {}), SITEOPS_INTEGRATION_KEY: '1a'.repeat(32), SITEOPS_GOOGLE_CLIENT_ID: 'synthetic-google-client', SITEOPS_GOOGLE_CLIENT_SECRET: 'synthetic-google-secret', SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, SITEOPS_VAPID_PUBLIC_KEY: vapid.publicKey, SITEOPS_VAPID_PRIVATE_KEY: vapid.privateKey,
+    env: { ...testEnvironment, ...(pgUrl ? { DATABASE_URL: pgUrl.href, VERCEL: '1', CRON_SECRET: 'test-cron-secret', SITEOPS_NEON_API_KEY: 'synthetic-neon-key', SITEOPS_NEON_PROJECT_ID: 'siteops-test', SITEOPS_NEON_BRANCH_ID: 'br-test' } : {}), SITEOPS_INTEGRATION_KEY: '1a'.repeat(32), SITEOPS_GOOGLE_CLIENT_ID: 'synthetic-google-client', SITEOPS_GOOGLE_CLIENT_SECRET: 'synthetic-google-secret', SITEOPS_MICROSOFT_TENANT_ID: '11111111-2222-3333-4444-555555555555', SITEOPS_MICROSOFT_CLIENT_ID: 'synthetic-microsoft-client', SITEOPS_MICROSOFT_CLIENT_SECRET: 'synthetic-microsoft-secret', SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, SITEOPS_VAPID_PUBLIC_KEY: vapid.publicKey, SITEOPS_VAPID_PRIVATE_KEY: vapid.privateKey,
       SITEOPS_OPENAI_KEY: 'synthetic-ai-key', SITEOPS_VAPID_SUBJECT: 'mailto:ops@example.test', SITEOPS_WHATSAPP_NUMBER: '97455551234', SITEOPS_WHATSAPP_PHONE_ID: '123456789',
       SITEOPS_WHATSAPP_TOKEN: 'synthetic-wa-token', SITEOPS_WHATSAPP_APP_SECRET: 'synthetic-wa-secret',
       SITEOPS_WHATSAPP_VERIFY_TOKEN: 'synthetic-wa-verify', SITEOPS_WHATSAPP_TEMPLATE: 'siteops_notice', SITEOPS_WHATSAPP_GRAPH_VERSION: 'v24.0', STRIPE_SECRET_KEY: 'synthetic-provider-key', STRIPE_WEBHOOK_SECRET: 'synthetic-webhook-secret' },
@@ -1479,7 +1479,7 @@ test('contract forecast prorates active revenue and estimates costs from complet
 })
 
 
-test('linked Google accounts retain SiteOps MFA and consume the challenge once', async () => {
+test('linked Google and Microsoft accounts retain SiteOps MFA and consume challenges once', async () => {
   const email = 'google-linked@example.test'
   const password = 'synthetic-google-account-password'
   const post = (payload, cookie = '') => fetch(base + '/api/siteops', {
@@ -1499,6 +1499,10 @@ test('linked Google accounts retain SiteOps MFA and consume the challenge once',
     const state = started.headers.getSetCookie()[0].split(';')[0]
     return fetch(callback, { redirect: 'manual', headers: { cookie: [cookie, state].filter(Boolean).join('; ') } })
   }
+  const beforeLink = await completeFlow('microsoft-login', '')
+  assert.equal(beforeLink.headers.get('location'), base + '/?external=failed&external-provider=microsoft')
+  const microsoft = await completeFlow('link-microsoft', ownerCookie, { password, expectedWorkspace: user.id })
+  assert.equal(microsoft.headers.get('location'), base + '/?external=linked&external-provider=microsoft')
   const linked = await completeFlow('link-google', ownerCookie, { password, expectedWorkspace: user.id })
   assert.equal(linked.headers.get('location'), base + '/?external=linked')
   const secret = 'JBSWY3DPEHPK3PXP'
@@ -1515,6 +1519,19 @@ test('linked Google accounts retain SiteOps MFA and consume the challenge once',
   const view = await (await fetch(base + '/api/siteops', { headers: { cookie: newSession } })).json()
   assert.equal(view.user.id, user.id)
   assert.equal((await post({ action: 'finish-google-login', code: authenticatorCode(secret) }, proof)).status, 401)
+  const microsoftChallenge = await completeFlow('microsoft-login', '')
+  assert.equal(microsoftChallenge.headers.get('location'), base + '/?external=verify&external-provider=microsoft')
+  const microsoftCookies = microsoftChallenge.headers.getSetCookie()
+  assert.ok(!microsoftCookies.some(cookie => cookie.startsWith('siteops_session=')))
+  const microsoftProof = microsoftCookies.find(cookie => cookie.startsWith('siteops_microsoft_login=')).split(';')[0]
+  assert.equal((await post({ action: 'finish-microsoft-login', code: authenticatorCode(secret, 1) }, proof)).status, 401)
+  const microsoftSession = await post({ action: 'finish-microsoft-login', code: authenticatorCode(secret, 1) }, microsoftProof)
+  assert.equal(microsoftSession.status, 200)
+  const microsoftCookie = microsoftSession.headers.getSetCookie().find(cookie => cookie.startsWith('siteops_session=')).split(';')[0]
+  assert.equal((await (await fetch(base + '/api/siteops', { headers: { cookie: microsoftCookie } })).json()).user.id, user.id)
+  assert.equal((await post({ action: 'finish-microsoft-login', code: authenticatorCode(secret, 1) }, microsoftProof)).status, 401)
+  assert.equal((await post({ action: 'unlink-microsoft', expectedWorkspace: user.id }, microsoftCookie)).status, 200)
+  assert.equal((await completeFlow('microsoft-login', '')).headers.get('location'), base + '/?external=failed&external-provider=microsoft')
 })
 
 test('Stripe setup consent enables future invoices and cron collects an eligible invoice once', async () => {

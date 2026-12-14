@@ -37,6 +37,7 @@ type Snapshot = {
   complianceIntegration?: boolean
   xeroIntegration?: { connected: boolean; writeDrafts: boolean; exports: { invoice: string; status: string; externalId?: string }[]; bills: Entry[] }
   googleLinked?: boolean
+  microsoftLinked?: boolean
   events: { action: string; entry: string; at: string }[]
   notifications: { id: string; message: string; created: string; read: number }[]
   billing?: { checkout: boolean; automatic: boolean; invoices: { id: string; plan: string; amount: number; period: string; paid: string | null; tax: number; automaticStatus: string | null }[] }
@@ -359,7 +360,8 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   const [roleEditor, setRoleEditor] = useState<string>()
   const [newQr, setNewQr] = useState(0)
   const [googleSignIn, setGoogleSignIn] = useState(false)
-  const [googleVerify, setGoogleVerify] = useState(false)
+  const [microsoftSignIn, setMicrosoftSignIn] = useState(false)
+  const [externalVerify, setExternalVerify] = useState<'google' | 'microsoft'>()
   const [integrationKey, setIntegrationKey] = useState<{ account: string; kind: string; key: string }>()
   const [reportMonth, setReportMonth] = useState(qatarDate().slice(0, 7))
   const [siteFilter, setSiteFilter] = useState('')
@@ -391,11 +393,14 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
     let cancelled = false
     async function boot() {
       try {
-        const external = new URLSearchParams(window.location.search).get('external')
+        const query = new URLSearchParams(window.location.search)
+        const external = query.get('external')
         if (external) {
-          setGoogleVerify(external === 'verify')
-          if (external === 'failed') setError('Google sign-in failed. Link Google from your profile first.')
-          if (external === 'linked') setNotice('Google account linked.')
+          const provider = query.get('external-provider') === 'microsoft' ? 'microsoft' : 'google'
+          const label = provider === 'microsoft' ? 'Microsoft' : 'Google'
+          setExternalVerify(external === 'verify' ? provider : undefined)
+          if (external === 'failed') setError(label + ' sign-in failed. Link ' + label + ' from your profile first.')
+          if (external === 'linked') setNotice(label + ' account linked.')
           window.history.replaceState({}, '', '/')
         }
         const billingReturn = new URLSearchParams(window.location.search).get('billing')
@@ -419,6 +424,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
             const capabilities = await response.json()
             setEmailRecovery(!!capabilities.recoveryEmail)
             setGoogleSignIn(!!capabilities.googleSignIn)
+            setMicrosoftSignIn(!!capabilities.microsoftSignIn)
           }
         }
         if (!signedIn && !cancelled && demoEnabled && new URLSearchParams(window.location.search).get('demo') === '1') {
@@ -564,14 +570,14 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
     }}><label>Email address<input name="email" type="email" required maxLength={254} autoComplete="email" /></label>{error && <div className="alert" role="alert">{t(error)}</div>}
     <button className="button primary" disabled={busy}>{t('Send reset link')}</button><button className="text-button" type="button" onClick={() => { setError(''); setRequestReset(false) }}>{t('Back to sign in')}</button></form>
   </div></main></div>
-  if (googleVerify) return <main className="auth-main"><div className="auth-card">{localeButton}<h1>{t('Authenticator code')}</h1>
+  if (externalVerify) return <main className="auth-main"><div className="auth-card">{localeButton}<h1>{t('Authenticator code')}</h1>
     {error && <div className="alert" role="alert">{t(error)}</div>}
     <form className="form" onSubmit={event => {
       event.preventDefault()
-      void run({ action: 'finish-google-login', ...formValues(event.currentTarget) }, () => setGoogleVerify(false), '')
+      void run({ action: 'finish-' + externalVerify + '-login', ...formValues(event.currentTarget) }, () => setExternalVerify(undefined), '')
     }}><label>{t('Authenticator code')}<input name="code" inputMode="numeric" pattern="[0-9]{6}" required /></label>
     <button className="button primary" disabled={busy}>{t('Sign in')}</button>
-    <button type="button" className="button secondary" onClick={() => setGoogleVerify(false)}>{t('Cancel')}</button></form>
+    <button type="button" className="button secondary" onClick={() => setExternalVerify(undefined)}>{t('Cancel')}</button></form>
   </div></main>
   if (!snapshot) return <div className="auth">
     <aside className="auth-story"><Brand /><div><span className="eyebrow">{t('CLEANING OPERATIONS SOFTWARE')}</span><h1>{t('Every service.')}<br /><em>{t('Verified.')}</em></h1><p>Plan work, verify service quality, and keep customers informed from one workspace.</p></div><span>Designed for Qatar · Asia/Qatar · QAR</span></aside>
@@ -588,6 +594,9 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       {googleSignIn && !register && <button className="button secondary" disabled={busy} onClick={() =>
         void run({ action: 'google-login' }, result => { window.location.assign(String(result.url)) }, '')
       }>{t('Continue with Google')}</button>}
+      {microsoftSignIn && !register && <button className="button secondary" disabled={busy} onClick={() =>
+        void run({ action: 'microsoft-login' }, result => { window.location.assign(String(result.url)) }, '')
+      }>{t('Continue with Microsoft')}</button>}
       <button className="text-button" onClick={() => { setRegister(!register); setError('') }}>{t(register ? 'Already have an account? Sign in' : 'New to SiteOps? Create a workspace')}</button>
       {emailRecovery && !register && <button className="text-button" onClick={() => { setError(''); setNotice(''); setRequestReset(true) }}>{t('Forgot password?')}</button>}
       {demoEnabled && <button className="button secondary demo-button" disabled={busy} onClick={() => void run({ action: 'demo' }, undefined, '')}><Sparkles size={16} /> Explore demo workspace</button>}
@@ -1277,16 +1286,21 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
         <button className="button primary" disabled={busy}>{t('Save notification settings')}</button>
       </form>}
       {dialog === 'invitation' && <div className="form"><p>{t('Share this one-time link with the intended recipient. It expires in 24 hours.')}</p><label>{t('Invitation link')}<input readOnly value={invitation} onFocus={event => event.currentTarget.select()} /></label></div>}
-      {dialog === 'profile' && snapshot.googleLinked !== undefined && <section className="action-form"><h3>{t('Google sign-in')}</h3>
-        {snapshot.googleLinked ? <button className="button secondary" disabled={busy} onClick={() => {
-          if (window.confirm(t('Unlink this Google account?'))) void run({ action: 'unlink-google' })
-        }}>{t('Unlink Google')}</button> : <form className="form" onSubmit={event => {
-          event.preventDefault()
-          void run({ action: 'link-google', ...formValues(event.currentTarget) }, result => { window.location.assign(String(result.url)) }, '')
-        }}><label>{t('Current password')}<input type="password" name="password" required autoComplete="current-password" maxLength={128} /></label>
-          <button className="button secondary" disabled={busy}>{t('Link Google account')}</button>
-        </form>}
-      </section>}
+      {dialog === 'profile' && (['google', 'microsoft'] as const).map(provider => {
+        const linked = provider === 'google' ? snapshot.googleLinked : snapshot.microsoftLinked
+        if (linked === undefined) return null
+        const label = provider === 'google' ? 'Google' : 'Microsoft'
+        return <section key={provider} className="action-form"><h3>{t(label + ' sign-in')}</h3>
+          {linked ? <button className="button secondary" disabled={busy} onClick={() => {
+            if (window.confirm(t('Unlink this ' + label + ' account?'))) void run({ action: 'unlink-' + provider })
+          }}>{t('Unlink ' + label)}</button> : <form className="form" onSubmit={event => {
+            event.preventDefault()
+            void run({ action: 'link-' + provider, ...formValues(event.currentTarget) }, result => { window.location.assign(String(result.url)) }, '')
+          }}><label>{t('Current password')}<input type="password" name="password" required autoComplete="current-password" maxLength={128} /></label>
+            <button className="button secondary" disabled={busy}>{t('Link ' + label + ' account')}</button>
+          </form>}
+        </section>
+      })}
       {dialog === 'profile' && snapshot.whatsapp && <section className="action-form">
         <h3>{t('WhatsApp notifications')}</h3>
         {snapshot.whatsapp.connected ? <button type="button" className="button secondary" disabled={busy} onClick={() =>

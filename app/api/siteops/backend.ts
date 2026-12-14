@@ -4,7 +4,7 @@ import { supplierAllocationRows } from '../../../lib/purchasing'
 import { configureXero, disconnectXero, syncXeroBills, confirmXeroDraftBill, sendXeroDraftBill, xeroAvailable, xeroConnection } from '../../../lib/xero-sync'
 import { forecastContracts } from '../../../lib/contract-forecast'
 import { automaticPaymentSetting, disableAutomaticPayment, startAutomaticPaymentSetup } from '../../../lib/automatic-payments'
-import { googleConfig, googleIdentity, googleStart, googleState, validateGoogleState } from '../../../lib/google-signin'
+import { externalConfig, externalIdentity, externalStart, externalState, validateExternalState, type ExternalProvider } from '../../../lib/external-signin'
 import { availableOperationalReports, isOperationalReport, operationalReportRows, operationalReportStatuses, operationalReportLabels } from '../../../lib/operational-reports'
 import { notify } from '../../../lib/notifications'
 import { clearIdentitySessions, createWorkspace, identities, identityFor, memberships } from '../../../lib/workspaces'
@@ -44,46 +44,52 @@ function session(req: NextRequest, id: string, retainExpiry = false) {
   response.cookies.set(cookie, startSession(id, priorSession?.expires), { httpOnly: true, sameSite: 'lax', secure: req.headers.get('origin')?.startsWith('https:') ?? (req.nextUrl.protocol === 'https:'), path: '/', maxAge: priorSession ? Math.max(1, Math.ceil((priorSession.expires - Date.now()) / 1000)) : 43200 })
   return response
 }
-const googleStateCookie = 'siteops_google_state'
-const googleLoginCookie = 'siteops_google_login'
 const oauthCookie = (origin: string) => ({ httpOnly: true, sameSite: 'lax' as const, secure: origin.startsWith('https:'), path: '/api/siteops', maxAge: 300 })
-async function googleCallback(req: NextRequest) {
-  const config = googleConfig()
-  if (!config) return json({ error: 'Google sign-in is unavailable.' }, 404)
+const externalProviderDetails = {
+  google: { label: 'Google', table: 'google_identities' },
+  microsoft: { label: 'Microsoft', table: 'microsoft_identities' },
+} as const
+const stateCookie = (provider: ExternalProvider) => 'siteops_' + provider + '_state'
+const loginCookie = (provider: ExternalProvider) => 'siteops_' + provider + '_login'
+
+async function externalCallback(req: NextRequest, provider: ExternalProvider) {
+  const config = externalConfig(provider)
+  const { label, table } = externalProviderDetails[provider]
+  if (!config) return json({ error: label + ' sign-in is unavailable.' }, 404)
   const redirect = (state: string) => {
-    const response = NextResponse.redirect(config.origin + '/?external=' + state, 303)
+    const response = NextResponse.redirect(config.origin + '/?external=' + state + (provider === 'microsoft' ? '&external-provider=microsoft' : ''), 303)
     response.headers.set('Cache-Control', 'private, no-store')
-    response.cookies.set(googleStateCookie, '', { ...oauthCookie(config.origin), maxAge: 0 })
+    response.cookies.set(stateCookie(provider), '', { ...oauthCookie(config.origin), maxAge: 0 })
     return response
   }
-  const flow = validateGoogleState(config.secret, req.cookies.get(googleStateCookie)?.value ?? '')
+  const flow = validateExternalState(config.secret, req.cookies.get(stateCookie(provider))?.value ?? '')
   const code = req.nextUrl.searchParams.get('code')
   if (!flow || !code || code.length > 2048 || flow.state !== req.nextUrl.searchParams.get('state')) return redirect('failed')
   try {
-    const verified = await googleIdentity(config, code, flow.verifier)
+    const verified = await externalIdentity(config, code, flow.verifier)
     if (!verified) return redirect('failed')
     return transaction(() => {
       if (flow.link) {
         const current = getActor(req)
         const identity = identityFor(current.id)
         requireThat(!current.demo && hash(req.cookies.get(cookie)?.value ?? '') === flow.link && current.email.toLowerCase() === verified.email,
-          'Google account could not be linked.', 403)
-        const connected = db.prepare('SELECT account,subject FROM google_identities WHERE subject=? OR account=?').all(verified.sub, identity)
-        requireThat(connected.every(item => item.account === identity && item.subject === verified.sub), 'Google account already linked.', 409)
-        db.prepare('INSERT INTO google_identities VALUES(?,?) ON CONFLICT DO NOTHING').run(verified.sub, identity)
-        audit(current.tenant, current.id, 'account:google-linked', current.id)
+          label + ' account could not be linked.', 403)
+        const connected = db.prepare(`SELECT account,subject FROM ${table} WHERE subject=? OR account=?`).all(verified.sub, identity)
+        requireThat(connected.every(item => item.account === identity && item.subject === verified.sub), label + ' account already linked.', 409)
+        db.prepare(`INSERT INTO ${table} VALUES(?,?) ON CONFLICT DO NOTHING`).run(verified.sub, identity)
+        audit(current.tenant, current.id, 'account:' + provider + '-linked', current.id)
         return redirect('linked')
       }
-      const linked = db.prepare('SELECT account FROM google_identities WHERE subject=?').get(verified.sub) as { account: string } | undefined
+      const linked = db.prepare(`SELECT account FROM ${table} WHERE subject=?`).get(verified.sub) as { account: string } | undefined
       const available = linked && memberships(linked.account)
       if (!linked || !available?.[0]) return redirect('failed')
       if (db.prepare('SELECT 1 FROM second_factors WHERE account=? AND enabled=1').get(linked.account)) {
         const token = randomBytes(32).toString('base64url')
         const now = Date.now()
-        db.prepare("DELETE FROM account_links WHERE purpose='google-login' AND (account=? OR expires<=?)").run(linked.account, now)
-        db.prepare("INSERT INTO account_links VALUES(?,?,'google-login',?)").run(hash(token), linked.account, now + 300_000)
+        db.prepare("DELETE FROM account_links WHERE purpose=? AND (account=? OR expires<=?)").run(provider + '-login', linked.account, now)
+        db.prepare("INSERT INTO account_links VALUES(?,?,?,?)").run(hash(token), linked.account, provider + '-login', now + 300_000)
         const response = redirect('verify')
-        response.cookies.set(googleLoginCookie, token, oauthCookie(config.origin))
+        response.cookies.set(loginCookie(provider), token, oauthCookie(config.origin))
         return response
       }
       const response = redirect('signed-in')
@@ -115,8 +121,9 @@ function reportDate(value: string | null): value is string {
 export async function GET(req: NextRequest) {
   try {
     const query = req.nextUrl.searchParams
-    if (query.has('google-callback')) return await googleCallback(req)
-    if (query.has('capabilities')) return json({ recoveryEmail: recoveryEmailEnabled(), googleSignIn: !!googleConfig() })
+    if (query.has('google-callback')) return await externalCallback(req, 'google')
+    if (query.has('microsoft-callback')) return await externalCallback(req, 'microsoft')
+    if (query.has('capabilities')) return json({ recoveryEmail: recoveryEmailEnabled(), googleSignIn: !!externalConfig('google'), microsoftSignIn: !!externalConfig('microsoft') })
     const user = getActor(req)
     const reportId = query.get('report-pdf')
     if (reportId) {
@@ -310,7 +317,8 @@ export async function GET(req: NextRequest) {
         }
         return { ...row, data: locationToken && isManager(user) ? { ...data, hasQr: 'true' } : data }
       }),
-      googleLinked: !user.demo && !!googleConfig() ? !!db.prepare('SELECT 1 FROM google_identities WHERE account=?').get(identity) : undefined,
+      microsoftLinked: !user.demo && !!externalConfig('microsoft') ? !!db.prepare('SELECT 1 FROM microsoft_identities WHERE account=?').get(identity) : undefined,
+      googleLinked: !user.demo && !!externalConfig('google') ? !!db.prepare('SELECT 1 FROM google_identities WHERE account=?').get(identity) : undefined,
       xeroIntegration: user.role === 'owner' && !user.demo && xeroAvailable() ? (() => {
         const connection = xeroConnection(user.tenant)
         return { connected: !!connection, writeDrafts: connection?.data.writeDrafts === 'true',
@@ -499,32 +507,36 @@ export async function POST(req: NextRequest) {
     try { body = JSON.parse(raw) } catch { throw new Rejected('Invalid JSON.') }
     requireThat(body && typeof body === 'object' && !Array.isArray(body), 'Invalid request.')
     const action = body.action
-    if (action === 'google-login' || action === 'link-google' || action === 'finish-google-login') {
-      const config = googleConfig()
-      requireThat(config, 'Google sign-in is unavailable.', 404)
-      if (action === 'finish-google-login') {
-        const token = req.cookies.get(googleLoginCookie)?.value
-        requireThat(token, 'Google sign-in expired.', 401)
+    const provider = typeof action === 'string' ? /^(?:link-(google|microsoft)|(google|microsoft)-login|finish-(google|microsoft)-login)$/.exec(action)?.slice(1).find(Boolean) as ExternalProvider | undefined : undefined
+    if (provider) {
+      const config = externalConfig(provider)
+      const { label, table } = externalProviderDetails[provider]
+      requireThat(config, label + ' sign-in is unavailable.', 404)
+      if (action === 'finish-' + provider + '-login') {
+        const token = req.cookies.get(loginCookie(provider))?.value
+        requireThat(token, label + ' sign-in expired.', 401)
         return transaction(() => {
-          const pending = db.prepare("SELECT account FROM account_links WHERE token=? AND purpose='google-login' AND expires>? AND EXISTS (SELECT 1 FROM google_identities g JOIN second_factors m ON m.account=g.account AND m.enabled=1 WHERE g.account=account_links.account)").get(hash(token), Date.now()) as { account: string } | undefined
-          requireThat(pending, 'Google sign-in expired.', 401)
-          const key = hash('google-mfa:' + pending.account)
+          const pending = db.prepare(`SELECT account FROM account_links WHERE token=? AND purpose=? AND expires>?
+            AND EXISTS (SELECT 1 FROM ${table} g JOIN second_factors m ON m.account=g.account AND m.enabled=1 WHERE g.account=account_links.account)`)
+            .get(hash(token), provider + '-login', Date.now()) as { account: string } | undefined
+          requireThat(pending, label + ' sign-in expired.', 401)
+          const key = hash(provider + '-mfa:' + pending.account)
           const now = Date.now()
           const limit = db.prepare('INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN limits.until<=? THEN 1 ELSE limits.hits+1 END, until=CASE WHEN limits.until<=? THEN excluded.until ELSE limits.until END RETURNING hits').get(key, now + 300_000, now, now) as { hits: number }
           if (limit.hits > 10 || !useSecondFactor(pending.account, body.code)) return json({ error: 'Enter a valid, unused authenticator code.' }, 401)
           const available = memberships(pending.account)
-          requireThat(available.length, 'Google sign-in expired.', 401)
+          requireThat(available.length, label + ' sign-in expired.', 401)
           db.prepare('DELETE FROM account_links WHERE token=?').run(hash(token))
           const response = session(req, available[0].id)
-          response.cookies.set(googleLoginCookie, '', { ...oauthCookie(config.origin), maxAge: 0 })
+          response.cookies.set(loginCookie(provider), '', { ...oauthCookie(config.origin), maxAge: 0 })
           return response
         })
       }
       let link = ''
-      if (action === 'link-google') {
+      if (action === 'link-' + provider) {
         const user = getActor(req)
         const identity = identityFor(user.id)
-        const key = hash('google-link:' + identity)
+        const key = hash(provider + '-link:' + identity)
         const now = Date.now()
         const limit = db.prepare('INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN limits.until<=? THEN 1 ELSE limits.hits+1 END, until=CASE WHEN limits.until<=? THEN excluded.until ELSE limits.until END RETURNING hits').get(key, now + 900_000, now, now) as { hits: number }
         requireThat(limit.hits <= 15, 'Too many attempts. Try again later.', 429)
@@ -533,9 +545,9 @@ export async function POST(req: NextRequest) {
           typeof body.password === 'string' && body.password.length <= 128 && matches(body.password, account.password), 'The current password is incorrect.', 401)
         link = hash(req.cookies.get(cookie)?.value ?? '')
       }
-      const { state, verifier, url } = googleStart(config)
+      const { state, verifier, url } = externalStart(config)
       const response = json({ url })
-      response.cookies.set(googleStateCookie, googleState(config.secret, state, verifier, link), oauthCookie(config.origin))
+      response.cookies.set(stateCookie(provider), externalState(config.secret, state, verifier, link), oauthCookie(config.origin))
       return response
     }
     if (action === 'login' || action === 'register' || action === 'demo' || (action === 'redeem-link' || action === 'request-reset')) {
@@ -694,6 +706,11 @@ export async function POST(req: NextRequest) {
         case 'stock': adjustStock(user, id, body.amount, body.reason, body.movement); break
         case 'qr': rotateQr(user, id); break
         case 'disable-automatic-payment': disableAutomaticPayment(user); break
+        case 'unlink-microsoft':
+          requireThat(!user.demo, 'Permission denied.', 403)
+          db.prepare('DELETE FROM microsoft_identities WHERE account=?').run(identityFor(user.id))
+          audit(user.tenant, user.id, 'account:microsoft-unlinked', user.id)
+          break
         case 'unlink-google':
           requireThat(!user.demo, 'Permission denied.', 403)
           db.prepare('DELETE FROM google_identities WHERE account=?').run(identityFor(user.id))

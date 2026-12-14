@@ -48,7 +48,7 @@ These are rounded engineering estimates of completion within each workstream. Th
 | --- | ---: | --- |
 | Arabic localization and RTL printing | 90% | Audit remaining admin, integration and workflow messages and printed views. Common form validation, sign-in, offline submission and report errors are localized. |
 | Additional workforce languages | 0% | Select and implement the additional locales. |
-| External sign-in | 65% | Verify live Google consent, linking and callbacks. Build additional identity providers. |
+| External sign-in | 85% estimated | Verify live Google and Microsoft Entra consent, linking, MFA and callbacks. Both providers are available as optional linked sign-in methods. |
 | Direct accounting and Saqrih integrations | 50% | Verify Xero bill synchronization with a real connection, add accounting connectors, and connect the Compliance feed and Quotation Studio to their target products. |
 | Forecasting | 70% | Compare the last completed month against estimates derived from costs known at that time. Tune assumptions and validate accuracy on real workspace data. |
 | Profitability accounting | 88% | Verify labour, overhead and supplier invoice allocation and reconciliation against real accounts. Shared overhead supports equal allocation across eligible contracts with audited batch reversal. |

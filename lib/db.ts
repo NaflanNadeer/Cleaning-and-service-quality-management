@@ -33,6 +33,9 @@ const schema = `
   CREATE TABLE IF NOT EXISTS second_factors(
     account TEXT PRIMARY KEY REFERENCES accounts(id), secret TEXT NOT NULL, enabled INTEGER NOT NULL, last_step INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS microsoft_identities(
+    subject TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE REFERENCES accounts(id)
+  );
   CREATE TABLE IF NOT EXISTS google_identities(
     subject TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE REFERENCES accounts(id)
   );

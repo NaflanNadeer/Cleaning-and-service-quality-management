@@ -50,3 +50,8 @@ Field submissions send checklist responses and up to 4 MB total photo data in on
 ## Managed Neon recovery
 
 Set `SITEOPS_NEON_API_KEY`, `SITEOPS_NEON_PROJECT_ID`, and `SITEOPS_NEON_BRANCH_ID` in the server environment alongside the database connection. Use a key scoped to the configured project where available. Platform operators can check the branch and its project-level recovery retention in **Platform administration**. A successful check verifies the settings returned by Neon. Run an isolated restore drill to demonstrate recoverability.
+
+
+## Microsoft Entra sign-in
+
+Register a server-side web app in the intended Microsoft Entra tenant. Configure `SITEOPS_MICROSOFT_TENANT_ID` (the tenant UUID), `SITEOPS_MICROSOFT_CLIENT_ID`, and `SITEOPS_MICROSOFT_CLIENT_SECRET`. Register the exact redirect URI `SITEOPS_PUBLIC_URL/api/siteops?microsoft-callback=1` with the public origin substituted for `SITEOPS_PUBLIC_URL` and no trailing slash before `/api`. Use the Entra OpenID scopes `openid profile email`. To link, users sign in to SiteOps first, confirm their SiteOps password, and choose the Entra account with their SiteOps email. Verify a live link and sign-in from both an MFA-enabled and a regular test account before rollout.

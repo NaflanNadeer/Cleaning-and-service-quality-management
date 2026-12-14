@@ -28,6 +28,18 @@ globalThis.fetch = async (input, init) => {
       ? Response.json({ messages: [{ id: 'synthetic-meta-message' }] })
       : new Response(null, { status: 400 })
   }
+  if (url.origin === 'https://login.microsoftonline.com') {
+    const form = new URLSearchParams(init?.body)
+    const challenge = require('node:crypto').createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url')
+    if (url.pathname !== '/11111111-2222-3333-4444-555555555555/oauth2/v2.0/token' ||
+      form.get('code') !== 'synthetic-' + challenge || form.get('client_secret') !== 'synthetic-microsoft-secret') return new Response(null, { status: 401 })
+    return Response.json({ access_token: 'synthetic-microsoft-access' })
+  }
+  if (url.origin === 'https://graph.microsoft.com') {
+    return url.pathname === '/oidc/userinfo' && headers.get('authorization') === 'Bearer synthetic-microsoft-access'
+      ? Response.json({ sub: 'synthetic-entra-subject', email: 'google-linked@example.test' })
+      : new Response(null, { status: 401 })
+  }
   if (url.origin === 'https://oauth2.googleapis.com') {
     const form = new URLSearchParams(init?.body)
     const challenge = require('node:crypto').createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url')
