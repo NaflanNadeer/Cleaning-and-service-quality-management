@@ -8,6 +8,7 @@ import { createServer } from 'node:net'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright'
 import sharp from 'sharp'
+import { generateVAPIDKeys } from 'web-push'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import pg from 'pg'
@@ -18,6 +19,7 @@ let base
 let pgFixture
 let pgSchema
 let pgUrl
+const vapid = generateVAPIDKeys()
 
 async function fixture(sql, ...values) {
   if (pgFixture) {
@@ -48,7 +50,10 @@ before(async () => {
   }
   const { DATABASE_URL, POSTGRES_URL, STORAGE_DATABASE_URL, SITEOPS_BACKEND_URL, VERCEL, ...testEnvironment } = process.env
   server = spawn(process.execPath, ['--require', './tests/provider-fixtures.cjs', 'node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(port)], {
-    env: { ...testEnvironment, ...(pgUrl ? { DATABASE_URL: pgUrl.href, VERCEL: '1', CRON_SECRET: 'test-cron-secret' } : {}), SITEOPS_INTEGRATION_KEY: '1a'.repeat(32), SITEOPS_GOOGLE_CLIENT_ID: 'synthetic-google-client', SITEOPS_GOOGLE_CLIENT_SECRET: 'synthetic-google-secret', SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, STRIPE_SECRET_KEY: 'synthetic-provider-key', STRIPE_WEBHOOK_SECRET: 'synthetic-webhook-secret' },
+    env: { ...testEnvironment, ...(pgUrl ? { DATABASE_URL: pgUrl.href, VERCEL: '1', CRON_SECRET: 'test-cron-secret' } : {}), SITEOPS_INTEGRATION_KEY: '1a'.repeat(32), SITEOPS_GOOGLE_CLIENT_ID: 'synthetic-google-client', SITEOPS_GOOGLE_CLIENT_SECRET: 'synthetic-google-secret', SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, SITEOPS_VAPID_PUBLIC_KEY: vapid.publicKey, SITEOPS_VAPID_PRIVATE_KEY: vapid.privateKey,
+      SITEOPS_OPENAI_KEY: 'synthetic-ai-key', SITEOPS_VAPID_SUBJECT: 'mailto:ops@example.test', SITEOPS_WHATSAPP_NUMBER: '97455551234', SITEOPS_WHATSAPP_PHONE_ID: '123456789',
+      SITEOPS_WHATSAPP_TOKEN: 'synthetic-wa-token', SITEOPS_WHATSAPP_APP_SECRET: 'synthetic-wa-secret',
+      SITEOPS_WHATSAPP_VERIFY_TOKEN: 'synthetic-wa-verify', SITEOPS_WHATSAPP_TEMPLATE: 'siteops_notice', SITEOPS_WHATSAPP_GRAPH_VERSION: 'v24.0', STRIPE_SECRET_KEY: 'synthetic-provider-key', STRIPE_WEBHOOK_SECRET: 'synthetic-webhook-secret' },
     stdio: 'inherit',
   })
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -165,6 +170,18 @@ test('two tenants, employee evidence, inspection, customer requests and account 
   const closedRequest = customerEntries.find(row => row.id === request)
   assert.equal(closedRequest.status, 'Closed')
   assert.equal(closedRequest.data.feedbackRating, '5')
+  await customerUser.send({ action: 'insight', mode: 'customer-feedback' }, 403)
+  const analysis = (await owner.send({ action: 'insight', mode: 'customer-feedback', polish: true })).insight
+  assert.deepEqual(analysis.feedback, [{ category: 'Uncategorized', responses: 1, scoreTotal: 5, lowRatings: 0 }])
+  assert.doesNotMatch(JSON.stringify(analysis), /Clear follow-up/)
+  const asked = (await owner.send({ action: 'ask-operations', question: 'What are our customer ratings?' })).insight
+  assert.deepEqual(asked.feedback, analysis.feedback)
+  await other.send({ action: 'ask-operations', question: 'What are our customer ratings?' }).then(result => assert.deepEqual(result.insight.feedback, []))
+  await customerUser.send({ action: 'translate-instructions', instructions: 'Check the entrance.', target: 'ar' }, 403)
+  const translated = await owner.send({ action: 'translate-instructions', instructions: 'Check the entrance.', target: 'ar' })
+  assert.equal(translated.draft, 'تحقّق من المدخل.')
+  const scopeDraft = await owner.send({ action: 'draft-contract-scope', excerpt: 'Clean the lobby twice each week.', locale: 'en' })
+  assert.equal(scopeDraft.draft, 'Lobby cleaning twice each week.')
   assert.equal(closedRequest.data.employee, undefined)
 
   const report = customerEntries.find(row => row.kind === 'service-reports')
@@ -190,6 +207,40 @@ test('two tenants, employee evidence, inspection, customer requests and account 
   const account = (await (await owner.get()).json()).accounts.find(row => row.role === 'employee')
   await owner.send({ action: 'revoke', id: account.id })
   assert.equal((await worker.get()).status, 401)
+  const { user: ownerSession, pushKey } = await (await owner.get()).json()
+  assert.equal(pushKey, vapid.publicKey)
+  const push = { action: 'subscribe-push', endpoint: 'https://fcm.googleapis.com/fcm/send/synthetic-device', p256dh: vapid.publicKey, auth: randomBytes(16).toString('base64url') }
+  await owner.send({ ...push, endpoint: 'https://example.test/private' }, 400)
+  await owner.send(push)
+  assert.equal((await fixture('SELECT account FROM push_subscriptions WHERE endpoint=?', push.endpoint)).account, ownerSession.id)
+  assert.equal((await other.send({ action: 'unsubscribe-push', endpoint: push.endpoint })).removed, false)
+  assert.equal((await owner.send({ action: 'unsubscribe-push', endpoint: push.endpoint })).removed, true)
+
+  const { url } = await owner.send({ action: 'link-whatsapp' })
+  const challenge = new URL(url).searchParams.get('text')
+  assert.match(challenge, /^SITEOPS [a-f0-9]{32}$/)
+  const callback = base + '/api/whatsapp-webhook'
+  const verify = await fetch(callback + '?hub.mode=subscribe&hub.challenge=1234&hub.verify_token=synthetic-wa-verify')
+  assert.equal(await verify.text(), '1234')
+  const sample = from => JSON.stringify({ entry: [{ changes: [{ value: {
+    metadata: { phone_number_id: '123456789' }, messages: [{ from, text: { body: challenge } }],
+  } }] }] })
+  const receive = (body, secret) => fetch(callback, { method: 'POST', body, headers: {
+    'x-hub-signature-256': 'sha256=' + createHmac('sha256', secret).update(body).digest('hex'),
+  } })
+  assert.equal((await receive(sample('97455550001'), 'bad')).status, 403)
+  assert.equal((await receive(sample('97455550001'), 'synthetic-wa-secret')).status, 200)
+  assert.equal((await receive(sample('97455550002'), 'synthetic-wa-secret')).status, 200)
+  assert.equal((await fixture('SELECT phone FROM whatsapp_recipients WHERE account=?', ownerSession.id)).phone, '97455550001')
+  if (pgUrl) {
+    await owner.send({ action: 'notification-settings', enabled: false, quietStart: 0, quietEnd: 0 })
+    await fixture('INSERT INTO notifications(account,event_key,message,created) VALUES(?,?,?,?) RETURNING event_key',
+      ownerSession.id, 'whatsapp-test', 'Private operational text', new Date().toISOString())
+    assert.equal((await fetch(base + '/api/cron', { headers: { Authorization: 'Bearer test-cron-secret' } })).status, 200)
+    assert.equal((await fixture('SELECT sent FROM whatsapp_delivery WHERE account=? AND event_key=?', ownerSession.id, 'whatsapp-test')).sent, 1)
+  }
+  await owner.send({ action: 'disconnect-whatsapp' })
+  assert.equal((await (await owner.get()).json()).whatsapp.connected, false)
 })
 
 test('demo dashboard and navigation render at desktop and mobile widths', async () => {
@@ -305,6 +356,25 @@ test('one-time invitations, authenticator, and platform access', async () => {
   assert.equal(usage.entries, undefined)
   assert.ok(dashboard.subscriptions.some(group => group.plan === 'Professional' && group.workspaces >= 1))
   assert.equal((await invited.platform()).status, 403)
+  await fixture('UPDATE second_factors SET last_step=0 WHERE account=? RETURNING account', operator.id)
+  const announcement = { action: 'publish-announcement', message: 'Scheduled maintenance', code: authenticatorCode(secret) }
+  assert.equal((await invited.platform(announcement)).status, 403)
+  assert.equal((await owner.platform(announcement)).status, 200)
+  assert.equal((await (await invited.get()).json()).announcement.message, 'Scheduled maintenance')
+  const request = { action: 'submit-support-ticket', subject: 'Exports', message: 'Help with report exports.' }
+  await invited.send(request, 403)
+  const ticket = await owner.send(request)
+  assert.equal((await owner.send(request)).id, ticket.id)
+  assert.equal((await (await invited.get()).json()).supportTickets, undefined)
+  assert.equal((await owner.platform({ action: 'resolve-support-ticket', id: ticket.id, reply: 'Try Reports.', code: authenticatorCode(secret, 1) })).status, 200)
+  assert.equal((await (await owner.get()).json()).supportTickets.find(row => row.id === ticket.id).reply, 'Try Reports.')
+  await fixture('UPDATE second_factors SET last_step=0 WHERE account=? RETURNING account', operator.id)
+  await invited.send({ action: 'export-workspace' }, 403)
+  await owner.send({ action: 'export-workspace' }, 401)
+  const { archive } = await owner.send({ action: 'export-workspace', code: authenticatorCode(secret) })
+  assert.equal(archive.workspace.id, operator.tenant)
+  assert.ok(archive.records.length)
+  assert.ok(archive.records.every(row => !row.data.qr))
   await owner.send({ action: 'publish-report' }, 403)
   await owner.send({ action: 'insight', mode: 'supplies' })
 

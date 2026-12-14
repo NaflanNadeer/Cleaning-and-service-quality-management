@@ -3,6 +3,25 @@ const xeroDrafts = new Map()
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url)
   const headers = new Headers(init?.headers)
+  if (url.origin === 'https://api.openai.com') {
+    const body = JSON.parse(init?.body ?? '{}')
+    if (headers.get('authorization') === 'Bearer synthetic-ai-key' && body.messages?.[1]?.content === 'Check the entrance.' &&
+      body.messages?.[0]?.content.startsWith('Translate the user-supplied workplace instructions into Arabic.')) {
+      return Response.json({ choices: [{ message: { content: 'تحقّق من المدخل.' } }] })
+    }
+    if (headers.get('authorization') === 'Bearer synthetic-ai-key' && body.messages?.[1]?.content === 'Clean the lobby twice each week.' &&
+      body.messages?.[0]?.content.startsWith('Extract only explicit service requirements')) {
+      return Response.json({ choices: [{ message: { content: 'Lobby cleaning twice each week.' } }] })
+    }
+    return new Response(null, { status: 400 })
+  }
+  if (url.origin === 'https://graph.facebook.com') {
+    const body = JSON.parse(init?.body ?? '{}')
+    return url.pathname === '/v24.0/123456789/messages' && headers.get('authorization') === 'Bearer synthetic-wa-token' &&
+      body.to === '97455550001' && body.template?.name === 'siteops_notice' && !init.body.includes('Private operational text')
+      ? Response.json({ messages: [{ id: 'synthetic-meta-message' }] })
+      : new Response(null, { status: 400 })
+  }
   if (url.origin === 'https://oauth2.googleapis.com') {
     const form = new URLSearchParams(init?.body)
     const challenge = require('node:crypto').createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url')

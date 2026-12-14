@@ -13,11 +13,20 @@ import { clearCompletions, pendingCompletions, queueCompletion, removeCompletion
 import { contractMetrics, minorUnits as toMinor } from '../lib/contract-metrics'
 import { translate, translateNotification, type Locale } from '../lib/locale'
 import ChecklistInputs from './checklist-inputs'
+import ChecklistDraft from './checklist-draft'
+import PushControls from './push-controls'
+import RequestTriage from './request-triage'
+import InspectionSummary from './inspection-summary'
+import { failedInspectionCriteria } from '../lib/quality-analysis'
 import { checklistAnswers, checklistFields } from '../lib/checklists'
 import { inspectionCriteria, modules, sections, qatarDate, type Entry } from '../lib/catalog'
 
 const icons = { overview: LayoutGrid, work: ClipboardList, sites: Building2, customers: UsersRound, workforce: UsersRound, shifts: CalendarDays, contracts: FileCheck2, services: ClipboardList, checklists: ListChecks, schedules: CalendarRange, inspections: ClipboardCheck, corrections: LocateFixed, requests: MessageSquare, inventory: Package, assets: Wrench, safety: Shield, training: GraduationCap, costs: Wallet, reports: ChartNoAxesCombined, 'service-reports': FileCheck2, intelligence: Sparkles, settings: Settings }
 type Snapshot = {
+  pushKey?: string
+  whatsapp?: { connected: boolean }
+  announcement?: { message: string; published: string } | null
+  supportTickets?: { id: string; subject: string; message: string; created: string; reply: string | null; resolved: string | null }[]
   user: { id: string; mfa: boolean; name: string; role: string; email: string; demo: boolean }
   workspaces: { id: string; name: string; role: string }[]
   entries: Entry[]
@@ -271,6 +280,9 @@ type Insight = {
   summary: string
   generated: boolean
   matching: number
+  coverage?: ReturnType<typeof import('../lib/staffing-coverage').staffingCoverage>
+  feedback?: ReturnType<typeof import('../lib/quality-analysis').feedbackRatings>
+  findings?: ReturnType<typeof import('../lib/quality-analysis').recurringFindings>
   supply?: ReturnType<typeof import('../lib/supply-forecast').supplyForecast>
   sites: { location: string; scheduled: number; completed: number; overdue: number; failures: number; corrections: number; urgent: number; lowStock: number }[]
 }
@@ -298,10 +310,13 @@ function Badge({ value, locale = 'en' }: { value: string; locale?: Locale }) {
 }
 export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
   const [snapshot, setSnapshot] = useState<Snapshot>()
+  const [whatsappLink, setWhatsAppLink] = useState<{ account: string; url: string }>()
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [insight, setInsight] = useState<Insight>()
+  const [translation, setTranslation] = useState<{ account: string; text: string }>()
+  const [scopeDraft, setScopeDraft] = useState<{ account: string; text: string }>()
   const [notice, setNotice] = useState<string | { message: string; count: number }[]>('')
   const [page, setPage] = useState('overview')
   const [emailRecovery, setEmailRecovery] = useState(false)
@@ -701,6 +716,18 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       : row.kind === 'training' && manager && row.status === 'Assigned' && row.data.passingScore === undefined ? 'Completed' : undefined
     const actionName = next ? ({ 'In progress': row.kind === 'requests' ? 'Start request' : 'Start work', Closed: 'Close request', Completed: row.kind === 'work' ? 'Complete work' : 'Mark completed', 'Checked in': 'Check in', 'Checked out': 'Check out', 'Ready for review': 'Submit for review', Verified: 'Verify correction', 'In review': 'Start review', Resolved: 'Resolve request' }[next] || next) : ''
     return <>
+      {row.kind === 'inspections' && <InspectionSummary inspection={row} locale={locale} openRecord={openRecord}
+        corrections={rows('corrections').filter(item => item.data.inspection === row.id || item.id === row.data.reinspection)} />}
+      {row.kind === 'corrections' && row.status !== 'Verified' && <section className="action-form">
+        <h3>{t('Corrective-action follow-up')}</h3>
+        {originalInspection?.data.critical === 'Yes' && <p><strong>{t('Address the critical findings first and follow your site safety procedure.')}</strong></p>}
+        <p>{t(row.status === 'Open' ? 'Record what was corrected and any work that remains before submitting for review.' : needsReinspection ? 'Arrange an independent reinspection to verify the correction.' : 'Review the recorded remediation before verifying.')}</p>
+        {originalInspection && (failedInspectionCriteria(originalInspection) ?? []).map((item, index) =>
+          <p key={index} dir="auto">{item.title}{item.level === 'critical' && <> · {t('Critical')}</>}</p>)}
+      </section>}
+      {row.kind === 'corrections' && row.data.remediation && <section className="action-form">
+        <h3>{t('Remediation notes')}</h3><p dir="auto">{row.data.remediation}</p>
+      </section>}
       {canReview && needsReinspection && row.status === 'Ready for review' && originalInspection?.data.inspector !== user.id && <button className="button primary" onClick={() => {
         setReinspection({ ...row, data: { ...row.data, work: originalInspection!.data.work } })
         setInspectionTemplate(originalInspection!.data.template)
@@ -710,9 +737,10 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       {next && <form className="form action-form" onSubmit={event => {
         event.preventDefault()
         const data = new FormData(event.currentTarget)
-        void run({ action: 'status', id: row.id, status: next, account: user.id, answers: row.kind === 'work' && next === 'Completed' ? checklistAnswers(checklistFields(row.data.items), data) : [], resolution: data.get('resolution') })
+        void run({ action: 'status', id: row.id, status: next, account: user.id, answers: row.kind === 'work' && next === 'Completed' ? checklistAnswers(checklistFields(row.data.items), data) : [], resolution: data.get('resolution'), remediation: data.get('remediation') })
       }}>
                 {row.kind === 'work' && next === 'Completed' && <ChecklistInputs key={row.id} fields={checklistFields(row.data.items)} evidence={{ before: !!row.data.before, after: !!row.data.after }} translate={t} />}
+        {row.kind === 'corrections' && next === 'Ready for review' && <label>{t('Remediation notes')}<textarea name="remediation" maxLength={1000} defaultValue={row.data.remediation} /></label>}
         {next === 'Resolved' && <label>{t('Resolution')}<textarea required maxLength={1000} name="resolution" /></label>}
         <button className="button primary" disabled={busy}><Check size={16} />{t(actionName)}</button>
       </form>}
@@ -978,6 +1006,9 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       </div></header>
       <main className="main">
         {noticeText && <div className="notice" role="status"><CircleCheck size={17} />{noticeText}<button className="icon-button" aria-label={t('Dismiss message')} onClick={() => setNotice('')}><X size={16} /></button></div>}
+        {snapshot.announcement && <aside className="notice" aria-label={t('Platform announcement')}>
+          <Bell size={17} /><div><strong>{t('Platform announcement')}</strong><p dir="auto">{snapshot.announcement.message}</p></div>
+        </aside>}
         {error && !dialog && !record && <div className="alert" role="alert">{t(error)}</div>}
         {current === 'overview' && <><div className="page-heading"><div><div className="eyebrow"><i /> OPERATIONS OVERVIEW</div><h1>{t(manager ? 'Operations dashboard' : user.role === 'customer' ? 'Customer workspace' : 'My work')}</h1><p>{t(manager ? 'Monitor service delivery, quality, and activity across your locations.' : user.role === 'customer' ? 'View your locations and follow service requests.' : 'See your assigned work, shifts, and follow-up actions.')}</p></div><div className="heading-actions"><span className="date-pill"><CalendarDays size={16} />{displayDate(today)}</span>{manager && <button className="button primary" onClick={() => open('work')}><Plus size={18} /> New work order</button>}{user.role === 'customer' && <button className="button primary" onClick={() => { navigate('requests'); open('requests') }}><Plus size={18} /> New request</button>}</div></div>
           <div className="metrics">{stats.filter(stat => !allowed || allowed.includes(stat.page)).map(stat => <button className="metric" key={t(stat.name)} onClick={() => navigate(stat.page)}><div><span className={'metric-icon ' + stat.tone}><stat.icon size={20} /></span><ArrowUpRight className="metric-arrow" size={17} /></div><small>{t(stat.name)}</small><strong>{stat.value}</strong><p>{t(stat.hint)}</p></button>)}</div>
@@ -1027,6 +1058,49 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           {snapshot.aiPolish && <label className="check-label"><input name="polish" type="checkbox" /> Draft a summary using aggregate counts only</label>}
           <button className="button primary" disabled={busy}><Sparkles size={16} />{t('Run analysis')}</button></form></section>
           : <section className="panel operator-form"><h2>{t('Operations intelligence')}</h2><p>{t('Operations intelligence is unavailable for this workspace.')}</p></section>}
+          {subscription?.intelligence && <section className="panel operator-form">
+            <h2>{t('Ask operations')}</h2>
+            <form className="form" onSubmit={event => {
+              event.preventDefault()
+              const form = formValues(event.currentTarget)
+              setInsight(undefined)
+              void run({ action: 'ask-operations', question: form.question }, result => setInsight(result.insight as Insight), '')
+            }}>
+              <label>{t('Operations question')}<input name="question" required maxLength={250} placeholder={t('Where are the staffing gaps?')} /></label>
+              <button className="button secondary" disabled={busy}>{t('Show matching analysis')}</button>
+            </form>
+          </section>}
+          {subscription?.intelligence && snapshot.aiPolish && !user.demo && <section className="panel operator-form">
+            <h2>{t('Translate work instructions')}</h2>
+            <form className="form" onSubmit={event => {
+              event.preventDefault()
+              const form = formValues(event.currentTarget)
+              setTranslation(undefined)
+              void run({ action: 'translate-instructions', ...form }, result => setTranslation({ account: user.id, text: String(result.draft) }), '')
+            }}>
+              <label>{t('Instructions to translate')}<textarea name="instructions" required maxLength={1200} /></label>
+              <label>{t('Target language')}<select name="target" defaultValue={locale === 'ar' ? 'en' : 'ar'}>
+                <option value="en">English</option><option value="ar">العربية</option>
+              </select></label>
+              <p>{t('The instructions you enter are sent to the translation provider.')}</p>
+              <button className="button secondary" disabled={busy}>{t('Draft translation')}</button>
+            </form>
+            {translation?.account === user.id && <label>{t('Review the draft before sharing')}<textarea dir="auto" key={translation.text} defaultValue={translation.text} /></label>}
+          </section>}
+          {subscription?.intelligence && snapshot.aiPolish && !user.demo && <section className="panel operator-form">
+            <h2>{t('Draft contract scope')}</h2>
+            <form className="form" onSubmit={event => {
+              event.preventDefault()
+              const { excerpt } = formValues(event.currentTarget)
+              setScopeDraft(undefined)
+              void run({ action: 'draft-contract-scope', excerpt, locale }, result => setScopeDraft({ account: user.id, text: String(result.draft) }), '')
+            }}>
+              <label>{t('Contract excerpt')}<textarea name="excerpt" required maxLength={2500} /></label>
+              <p>{t('The excerpt you enter is sent to the drafting provider.')}</p>
+              <button className="button secondary" disabled={busy}>{t('Extract proposed requirements')}</button>
+            </form>
+            {scopeDraft?.account === user.id && <label>{t('Review the draft before sharing')}<textarea dir="auto" key={scopeDraft.text} defaultValue={scopeDraft.text} /></label>}
+          </section>}
           {insight?.supply && <section className="panel table-panel">
             <div className="panel-heading"><div><h2>{t('30-day supply forecast')}</h2><p>{t('Uses consumption from the 30 completed Qatar calendar days before {date}.', { date: displayDate(insight.asOf) })}</p></div></div>
             <p className="operator-form">{t('Additional units assume that open orders arrive during the forecast period and include the minimum stock level.')}</p>
@@ -1038,7 +1112,33 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
               </tr>)}</tbody>
             </table></div> : <p className="empty">{t('No records found')}</p>}
           </section>}
-          {insight && !insight.supply && <section className="panel"><div className="panel-heading"><div><h2>{insight.generated ? 'Draft summary' : 'Summary'}</h2><p>{insight.asOf} · {insight.matching} matching locations</p></div></div>
+          {insight?.feedback && <section className="panel table-panel">
+            <div className="panel-heading"><div><h2>{t('Customer feedback analysis')}</h2><p>{t('Ratings submitted this month in Qatar time.')}</p></div></div>
+            {insight.feedback.length ? <div className="table-scroll"><table>
+              <thead><tr>{['Request category', 'Responses', 'Average rating', 'Ratings of 1 or 2'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
+              <tbody>{insight.feedback.map(row => <tr key={row.category}><td>{t(row.category)}</td>
+                <td>{row.responses}</td><td>{(row.scoreTotal / row.responses).toFixed(1)} / 5</td><td>{row.lowRatings}</td>
+              </tr>)}</tbody>
+            </table></div> : <p className="empty">{t('No customer ratings this month.')}</p>}
+          </section>}
+          {insight?.findings && <section className="panel table-panel">
+            <div className="panel-heading"><div><h2>{t('Repeated inspection failures')}</h2><p>{t('Criteria that failed in at least two inspections at the same location this month.')}</p></div></div>
+            {insight.findings.length ? <div className="table-scroll"><table>
+              <thead><tr>{['Location', 'Criterion', 'Failed inspections', 'Critical failures'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
+              <tbody>{insight.findings.map(row => <tr key={row.id}><td>{row.site}</td><td dir="auto">{row.criterion}</td>
+                <td>{row.failures}</td><td>{row.critical}</td></tr>)}</tbody>
+            </table></div> : <p className="empty">{t('No repeated criteria this month.')}</p>}
+          </section>}
+          {insight?.coverage && <section className="panel table-panel">
+            <div className="panel-heading"><div><h2>{t('Seven-day staffing coverage')}</h2><p>{t('Matches open work to staff shifts by location and Qatar calendar date.')}</p></div></div>
+            {insight.coverage.length ? <div className="table-scroll"><table>
+              <thead><tr>{['Location', 'Date', 'Staff on roster', 'Open work orders', 'Without matching shift', 'Suggested follow-up'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
+              <tbody>{insight.coverage.map(row => <tr key={row.id}><td>{row.site}</td><td>{displayDate(row.date)}</td>
+                <td>{row.staff}</td><td>{row.tasks}</td><td>{row.uncovered}</td>
+                <td>{row.uncovered ? t(row.staff ? 'Review work assignments' : 'Review the shift roster') : '—'}</td></tr>)}</tbody>
+            </table></div> : <p className="empty">{t('No open work orders in the next seven days.')}</p>}
+          </section>}
+          {insight && !insight.supply && !insight.feedback && <section className="panel"><div className="panel-heading"><div><h2>{insight.generated ? 'Draft summary' : 'Summary'}</h2><p>{insight.asOf} · {insight.matching} matching locations</p></div></div>
           <div className="operator-form"><p>{insight.summary}</p></div>
           {!!insight.sites.length && <div className="table-scroll"><table><thead><tr><th>{t('Location')}</th><th>{t('Scheduled')}</th><th>{t('Completed')}</th><th>{t('Overdue')}</th><th>{t('Failed inspections')}</th><th>{t('Overdue corrections')}</th><th>{t('Urgent requests')}</th><th>{t('Low-stock items')}</th></tr></thead>
           <tbody>{insight.sites.map((site, index) => <tr key={index}><td>{site.location}</td><td>{site.scheduled}</td><td>{site.completed}</td><td>{site.overdue}</td><td>{site.failures}</td><td>{site.corrections}</td><td>{site.urgent}</td><td>{site.lowStock}</td></tr>)}</tbody></table></div>}</section>}</>}
@@ -1059,6 +1159,43 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           {roleEditor && <CustomRoleForm key={roleEditor} locale={locale} role={customRoles.find(item => item.id === roleEditor)} busy={busy} onSave={fields => {
             void run({ action: 'save-custom-role', id: roleEditor === 'new' ? '' : roleEditor, ...fields }, () => setRoleEditor(undefined))
           }} />}
+        </section>}
+        {current === 'settings' && user.role === 'owner' && !user.demo && <section className="panel operator-form">
+          <h2>{t('Workspace data export')}</h2>
+          <p>{t('Download operational records and attachment metadata as JSON.')}</p>
+          <form className="form" onSubmit={event => {
+            event.preventDefault()
+            const form = event.currentTarget
+            void run({ action: 'export-workspace', ...formValues(form) }, result => {
+              const url = URL.createObjectURL(new Blob([JSON.stringify(result.archive, null, 2)], { type: 'application/json' }))
+              const link = document.createElement('a')
+              link.href = url
+              link.download = 'siteops-workspace.json'
+              link.click()
+              window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+              form.reset()
+            }, '')
+          }}>
+            {user.mfa && <label>{t('Authenticator code')}<input name="code" inputMode="numeric" pattern="[0-9]{6}" required autoComplete="one-time-code" /></label>}
+            <button className="button secondary" disabled={busy}>{t('Download workspace JSON')}</button>
+          </form>
+        </section>}
+        {current === 'settings' && snapshot.supportTickets && <section className="panel operator-form">
+          <h2>{t('Platform support')}</h2>
+          <form className="form" onSubmit={event => {
+            event.preventDefault()
+            const form = event.currentTarget
+            void run({ action: 'submit-support-ticket', ...formValues(form) }, () => form.reset())
+          }}>
+            <label>{t('Support subject')}<input name="subject" required maxLength={120} /></label>
+            <label>{t('Support message')}<textarea name="message" required maxLength={750} /></label>
+            <button className="button primary" disabled={busy}>{t('Submit support ticket')}</button>
+          </form>
+          {snapshot.supportTickets.map(ticket => <details key={ticket.id}>
+            <summary dir="auto">{ticket.subject} · {t(ticket.resolved ? 'Resolved' : 'Open')}</summary>
+            <p dir="auto">{ticket.message}</p>
+            {ticket.reply && <p dir="auto">{ticket.reply}</p>}
+          </details>)}
         </section>}
         {current === 'settings' && snapshot.xeroIntegration && <XeroSettings key={user.id} state={snapshot.xeroIntegration} locale={locale} busy={busy} run={run} />}
         {current === 'settings' && user.role === 'owner' && !user.demo && (['accounting', 'compliance'] as const).map(kind => {
@@ -1150,6 +1287,18 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           <button className="button secondary" disabled={busy}>{t('Link Google account')}</button>
         </form>}
       </section>}
+      {dialog === 'profile' && snapshot.whatsapp && <section className="action-form">
+        <h3>{t('WhatsApp notifications')}</h3>
+        {snapshot.whatsapp.connected ? <button type="button" className="button secondary" disabled={busy} onClick={() =>
+          void run({ action: 'disconnect-whatsapp' }, () => setWhatsAppLink(undefined))}>{t('Disconnect WhatsApp')}</button> :
+          <button type="button" className="button secondary" disabled={busy} onClick={() =>
+            void run({ action: 'link-whatsapp' }, result => setWhatsAppLink({ account: user.id, url: String(result.url) }), '')}>{t('Link WhatsApp')}</button>}
+        {!snapshot.whatsapp.connected && whatsappLink?.account === user.id && <p>
+          <a href={whatsappLink.url} target="_blank" rel="noopener noreferrer">{t('Send the verification message in WhatsApp')}</a>
+          {' · '}{t('Refresh SiteOps after sending the message.')}
+        </p>}
+      </section>}
+      {dialog === 'profile' && snapshot.pushKey && <PushControls key={user.id} account={user.id} publicKey={snapshot.pushKey} translate={t} />}
       {dialog === 'profile' && <div className="form">{snapshot.notificationSettings?.enabled && <button className="button secondary" onClick={() => open('notification-settings')}>{t('Notification settings')}</button>}{user.role === 'employee' && <a href="/field" className="button secondary">Offline assignments</a>}<p>{user.demo ? 'Synthetic demo workspace' : user.email} · {user.role}</p>{!user.demo && <form className="form" onSubmit={event => {
         event.preventDefault()
         const action = user.mfa ? 'mfa-disable' : totpSecret ? 'mfa-confirm' : 'mfa-start'
@@ -1163,7 +1312,7 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
       {dialog === 'activity' && <div className="activity-list">{events.length ? events.map((event, index) => <div key={index}><Activity size={17} /><div><strong>{event.action.replaceAll(':', ' · ')}</strong><span>{named(event.entry) !== '—' ? named(event.entry) + ' · ' : ''}{displayDate(event.at)}</span></div></div>) : <p>{t('No recent activity.')}</p>}</div>}
       {dialog === 'publish-report' && <form className="form" onSubmit={event => { event.preventDefault(); void run({ action: 'publish-report', ...formValues(event.currentTarget) }, () => setDialog(undefined), 'Service report published.') }}><label>{t('Location')}<select name="site" required defaultValue=""><option value="" disabled>{t('Select a location')}</option>{sites.map(site => <option key={site.id} value={site.id}>{site.title}</option>)}</select></label><label>{t('Start date')}<input name="start" type="date" required defaultValue={today} /></label><label>{t('End date')}<input name="end" type="date" required defaultValue={today} /></label><button className="button primary" disabled={busy}>{t('Publish to customer')}</button></form>}
       {dialog === 'provision' && <form className="form" onSubmit={event => { event.preventDefault(); const fields = new FormData(event.currentTarget); void run({ action: 'invite', ...Object.fromEntries(fields), ...(selectionRole === 'supervisor' ? { scope: fields.getAll('scope') } : {}) }, showInvitation, '') }}><label>{t('Account role')}<select name="role" value={selectionRole} onChange={event => setSelectionRole(event.target.value)}><option value="employee">{t('Employee')}</option><option value="customer">{t('Customer')}</option><option value="manager">{t('Manager')}</option><option value="supervisor">{t('Site supervisor')}</option>{Object.entries(delegatedRoles).map(([role, permission]) => <option key={role} value={role}>{t(permission.label)}</option>)}{assignableRoles.map(item => <option key={item.id} value={'custom:' + item.id}>{item.title}</option>)}</select></label>{['employee','customer','supervisor'].includes(selectionRole) && <label>{t(selectionRole === 'supervisor' ? 'Assigned locations' : 'Access scope')}<select key={selectionRole} name="scope" required multiple={selectionRole === 'supervisor'} defaultValue={selectionRole === 'supervisor' ? [] : ''}>{selectionRole !== 'supervisor' && <option value="" disabled>{t('Select a record')}</option>}{rows(selectionRole === 'employee' ? 'workforce' : selectionRole === 'supervisor' ? 'sites' : 'customers').map(row => <option key={row.id} value={row.id}>{row.title}</option>)}</select></label>}{selectionRole === 'team-leader' && <label>{t('Assigned team')}<select name="scope" required defaultValue=""><option value="">{t('Select a team')}</option>{[...new Set(rows('workforce').filter(item => item.status === 'Active').map(item => item.data.team))].sort().map(team => <option key={team}>{team}</option>)}</select></label>}<label>{t('Email')}<input name="email" type="email" required /></label><button className="button primary" disabled={busy}>{t('Create invitation')}</button></form>}
-      {dialog && modules[dialog] && <form className="form" onSubmit={createForm}>{modules[dialog].fields.filter(field => !(dialog === 'inspections' && ((inspectionTemplate && ['score','critical'].includes(field.key)) || (reinspection && field.key === 'work')))).map(field => <label key={field.key}>{t(field.label)}{field.optional && <small>{t('Optional')}</small>}{dialog === 'checklists' && field.key === 'items' && <small>{t('One item per line. For typed fields use text | label, number | label, choice | label | option A | option B, or before | label and after | label for required photos. Use when | 1 | Yes | text | Notes to show a field only when item 1 is answered Yes.')}</small>}{field.source || field.options ? <select name={field.key} required={!field.optional || (dialog === 'inspections' && !inspectionTemplate && field.key === 'critical')} defaultValue={dialog === 'inspections' && field.key === 'template' ? undefined : ''} value={dialog === 'inspections' && field.key === 'template' ? inspectionTemplate : undefined} onChange={dialog === 'inspections' && field.key === 'template' ? event => setInspectionTemplate(event.target.value) : undefined} disabled={dialog === 'inspections' && field.key === 'template' && !!reinspection}><option value="">{field.optional ? t('None') : t('Select') + ' ' + (locale === 'ar' ? t(field.label) : field.label.toLowerCase())}</option>{field.options?.map(option => <option key={option} value={option}>{t(option)}</option>)}{field.source && rows(field.source).map(row => <option key={row.id} value={row.id}>{row.title}</option>)}</select> : field.type === 'textarea' ? <textarea name={field.key} required={!field.optional} maxLength={4000} /> : <input name={field.key} type={field.type === 'money' ? 'text' : field.type ?? 'text'} inputMode={field.type === 'money' ? 'decimal' : undefined} required={!field.optional} min={field.type === 'number' ? 0 : undefined} maxLength={250} defaultValue={field.type === 'date' ? today : undefined} />}</label>)}{dialog === 'purchase-orders' && <PurchaseLineInputs stock={rows('inventory')} translate={t} />}{dialog === 'inspections' && inspectionTemplate && inspectionCriteria(entries.find(item => item.id === inspectionTemplate)?.data.criteria ?? '').map((criterion, index) => <label key={inspectionTemplate + index}>{criterion.title} · {criterion.weight}{criterion.level === 'critical' ? ' · ' + t('Critical') : ''}<select name="criterion" required defaultValue=""><option value="">{t('Select result')}</option><option value="pass">{t('Pass')}</option><option value="fail">{t('Fail')}</option></select></label>)}<div className="form-footer"><button type="button" className="button secondary" onClick={() => setDialog(undefined)}>{t('Cancel')}</button><button className="button primary" disabled={busy}><Plus size={17} /> {t('Create')} {t(modules[dialog].singular)}</button></div></form>}
+      {dialog && modules[dialog] && <form className="form" onSubmit={createForm}>{modules[dialog].fields.filter(field => !(dialog === 'inspections' && ((inspectionTemplate && ['score','critical'].includes(field.key)) || (reinspection && field.key === 'work')))).map(field => dialog === 'checklists' && field.key === 'items' ? <ChecklistDraft key={field.key} locale={locale} label={t(field.label)} /> : <label key={field.key}>{t(field.label)}{field.optional && <small>{t('Optional')}</small>}{field.source || field.options ? <select name={field.key} required={!field.optional || (dialog === 'inspections' && !inspectionTemplate && field.key === 'critical')} defaultValue={dialog === 'inspections' && field.key === 'template' ? undefined : ''} value={dialog === 'inspections' && field.key === 'template' ? inspectionTemplate : undefined} onChange={dialog === 'inspections' && field.key === 'template' ? event => setInspectionTemplate(event.target.value) : undefined} disabled={dialog === 'inspections' && field.key === 'template' && !!reinspection}><option value="">{field.optional ? t('None') : t('Select') + ' ' + (locale === 'ar' ? t(field.label) : field.label.toLowerCase())}</option>{field.options?.map(option => <option key={option} value={option}>{t(option)}</option>)}{field.source && rows(field.source).map(row => <option key={row.id} value={row.id}>{row.title}</option>)}</select> : field.type === 'textarea' ? <textarea name={field.key} required={!field.optional} maxLength={4000} /> : <input name={field.key} type={field.type === 'money' ? 'text' : field.type ?? 'text'} inputMode={field.type === 'money' ? 'decimal' : undefined} required={!field.optional} min={field.type === 'number' ? 0 : undefined} maxLength={250} defaultValue={field.type === 'date' ? today : undefined} />}</label>)}{dialog === 'requests' && <RequestTriage translate={t} />}{dialog === 'purchase-orders' && <PurchaseLineInputs stock={rows('inventory')} translate={t} />}{dialog === 'inspections' && inspectionTemplate && inspectionCriteria(entries.find(item => item.id === inspectionTemplate)?.data.criteria ?? '').map((criterion, index) => <label key={inspectionTemplate + index}>{criterion.title} · {criterion.weight}{criterion.level === 'critical' ? ' · ' + t('Critical') : ''}<select name="criterion" required defaultValue=""><option value="">{t('Select result')}</option><option value="pass">{t('Pass')}</option><option value="fail">{t('Fail')}</option></select></label>)}<div className="form-footer"><button type="button" className="button secondary" onClick={() => setDialog(undefined)}>{t('Cancel')}</button><button className="button primary" disabled={busy}><Plus size={17} /> {t('Create')} {t(modules[dialog].singular)}</button></div></form>}
       {!dialog && record && <><Badge locale={locale} value={record.status} /><dl className="record-data">{modules[record.kind].fields.filter(field => field.key !== 'title' && record.data[field.key]).map(field => <div key={field.key}><dt>{t(field.label)}</dt><dd>{field.source ? named(record.data[field.key]) : field.type === 'money' ? currency(toMinor(record.data[field.key]) / 100) : record.data[field.key]}</dd></div>)}{(record.data.version || record.data.checklistVersion) && <div><dt>{t('Checklist version')}</dt><dd>{record.data.version || record.data.checklistVersion}</dd></div>}{record.data.resolution && <div><dt>{t('Resolution')}</dt><dd>{record.data.resolution}</dd></div>}</dl>{recordActions(record)}</>}
     </section></div>}
   </div>

@@ -36,6 +36,18 @@ const schema = `
   CREATE TABLE IF NOT EXISTS google_identities(
     subject TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE REFERENCES accounts(id)
   );
+  CREATE TABLE IF NOT EXISTS platform_announcement(
+    id INTEGER NOT NULL PRIMARY KEY CHECK(id=1), message TEXT NOT NULL, published TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS support_tickets(
+    id TEXT PRIMARY KEY, tenant TEXT NOT NULL REFERENCES tenants(id),
+    subject TEXT NOT NULL, message TEXT NOT NULL, created TEXT NOT NULL, reply TEXT, resolved TEXT
+  );
+  CREATE INDEX IF NOT EXISTS support_tickets_tenant ON support_tickets(tenant,created);
+  CREATE TABLE IF NOT EXISTS scheduled_job_status(
+    source TEXT PRIMARY KEY, run_id TEXT NOT NULL, started TEXT NOT NULL,
+    finished TEXT, result TEXT NOT NULL, last_success TEXT
+  );
   CREATE TABLE IF NOT EXISTS platform_operators(
     account TEXT PRIMARY KEY REFERENCES accounts(id), granted TEXT NOT NULL
   );
@@ -90,6 +102,26 @@ const schema = `
   CREATE TABLE IF NOT EXISTS audit(
     tenant TEXT NOT NULL REFERENCES tenants(id), id INTEGER PRIMARY KEY, actor TEXT NOT NULL,
     action TEXT NOT NULL, entry TEXT NOT NULL, at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS whatsapp_links(
+    token TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id), expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS whatsapp_recipients(
+    account TEXT PRIMARY KEY REFERENCES accounts(id), phone TEXT NOT NULL, since TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS whatsapp_delivery(
+    account TEXT NOT NULL REFERENCES whatsapp_recipients(account) ON DELETE CASCADE,
+    event_key TEXT NOT NULL, attempts INTEGER NOT NULL, next_attempt INTEGER NOT NULL, sent INTEGER NOT NULL,
+    PRIMARY KEY(account,event_key)
+  );
+  CREATE TABLE IF NOT EXISTS push_subscriptions(
+    endpoint TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id),
+    p256dh TEXT NOT NULL, auth TEXT NOT NULL, since TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS push_delivery(
+    endpoint TEXT NOT NULL REFERENCES push_subscriptions(endpoint) ON DELETE CASCADE,
+    event_key TEXT NOT NULL, attempts INTEGER NOT NULL, next_attempt INTEGER NOT NULL, sent INTEGER NOT NULL,
+    PRIMARY KEY(endpoint,event_key)
   );
   CREATE TABLE IF NOT EXISTS notification_settings(
     account TEXT PRIMARY KEY REFERENCES accounts(id), email INTEGER NOT NULL CHECK(email IN (0,1)),

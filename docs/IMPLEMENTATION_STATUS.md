@@ -32,6 +32,9 @@ The Saqrih Compliance feed exports tenant-scoped equipment service and training 
 
 ## Local release verification
 
+- The completion branch passed the production build, 27 PostgreSQL integration tests, and 26 SQLite integration tests. One PostgreSQL-specific test is skipped under SQLite.
+- A local readiness run passed 120 signed-in snapshot requests at eight concurrent clients. A separate SQLite copy passed isolated restore and integrity checks. Production provider checks are tracked below.
+
 - Synthetic provider tests exercise Google account linking, SiteOps MFA and one-time challenge consumption, alongside Stripe card consent, signed setup confirmation, and single collection of an eligible invoice.
 - The SQLite backup passed an isolated restore and integrity checks. A local PostgreSQL dump restored one demo workspace and 49 records into a separate database.
 
@@ -50,9 +53,9 @@ These are rounded engineering estimates of completion within each workstream. Th
 | Forecasting | 70% | Compare the last completed month against estimates derived from costs known at that time. Tune assumptions and validate accuracy on real workspace data. |
 | Profitability accounting | 88% | Verify labour, overhead and supplier invoice allocation and reconciliation against real accounts. Shared overhead supports equal allocation across eligible contracts with audited batch reversal. |
 | Automated billing and payments | 80% | Verify Stripe onboarding and collection end to end, and add jurisdiction-specific tax automation. |
-| Automated WhatsApp and web push | 0% | Build the optional provider channels. Manual WhatsApp sharing, in-app alerts and SMTP delivery are available. |
-| Platform admin tools | 80% | Complete support tracking, platform announcements, health and backup monitoring, and authorized export workflows. Subscription distribution and per-workspace usage are visible to platform operators. |
-| AI assistants | 45% | Add the broader blueprint workflows beyond aggregate analysis, stock forecasts and draft summaries. |
+| Automated WhatsApp and web push | Implemented locally | Configure production VAPID keys and a Meta WhatsApp Business number, verify the approved template and test live delivery. |
+| Platform admin tools | 94% | Add managed Neon backup monitoring. Workspace support, MFA-protected announcements, job and SQLite backup outcomes, and owner exports are available. Subscription distribution and per-workspace usage are visible to platform operators. |
+| AI assistants | 94% estimated | Verify live translation, contract-scope drafting, and report summaries with the configured provider. Operations questions use scoped analyses. Provider drafts require a configured OpenAI key and explicitly submitted text or aggregate counts. |
 | Production readiness | 40% | Verify production Neon and Vercel, run load and recovery drills, and complete security review and commercial rollout. |
 
 Live provider verification in this environment has no configured provider secrets. GitHub push and deployment are deferred.

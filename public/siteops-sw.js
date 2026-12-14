@@ -32,3 +32,15 @@ self.addEventListener('fetch', event => {
     return response
   }))
 })
+
+self.addEventListener('push', event => {
+  event.waitUntil(self.registration.showNotification('SiteOps', {
+    body: 'You have a new SiteOps notification.',
+    icon: '/icon.png',
+    tag: 'siteops-notification',
+  }))
+})
+self.addEventListener('notificationclick', event => {
+  event.notification.close()
+  event.waitUntil(self.clients.openWindow('/'))
+})

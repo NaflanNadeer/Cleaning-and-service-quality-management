@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { databaseUrl, unavailableBackend } from '../../../lib/hosting'
+import { databaseUrl, logBackendFailure, unavailableBackend } from '../../../lib/hosting'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -11,11 +11,12 @@ export async function GET(request: Request) {
     return Response.json({ error: 'Unauthorized.' }, { status: 401 })
   }
   if (!databaseUrl()) return unavailableBackend()
-  const { runScheduledWork } = await import('../../../lib/scheduled-work')
-  const { deliverNotifications } = await import('../../../lib/notification-email')
-  runScheduledWork()
-  const { runAutomaticPayments } = await import('../../../lib/automatic-payments')
-  await runAutomaticPayments()
-  await deliverNotifications()
-  return Response.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } })
+  try {
+    const { runScheduledBatch } = await import('../../../lib/scheduled-batch')
+    const ok = await runScheduledBatch('cron')
+    return Response.json({ ok }, { status: ok ? 200 : 500, headers: { 'Cache-Control': 'no-store' } })
+  } catch (error) {
+    logBackendFailure('initialization', error)
+    return unavailableBackend()
+  }
 }

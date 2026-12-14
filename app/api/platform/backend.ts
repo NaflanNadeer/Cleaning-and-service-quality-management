@@ -30,6 +30,12 @@ export function GET(request: NextRequest) {
     const today = qatarDate()
     return json({
       asOf: today,
+      announcement: db.prepare('SELECT message,published FROM platform_announcement WHERE id=1').get() ?? null,
+      scheduledJobs: db.prepare(`SELECT source,started,finished,result,last_success AS "lastSuccess"
+        FROM scheduled_job_status ORDER BY source`).all(),
+      supportTickets: db.prepare(`SELECT s.id,t.name AS workspace,s.subject,s.message,s.created,s.reply,s.resolved
+        FROM support_tickets s JOIN tenants t ON t.id=s.tenant
+        ORDER BY CASE WHEN s.resolved IS NULL THEN 0 ELSE 1 END,s.created DESC,s.id LIMIT 100`).all(),
       subscriptions: db.prepare(`SELECT COALESCE(s.plan,'Starter') AS plan, COUNT(*) AS workspaces,
         SUM(CASE WHEN s.trial_end > ? THEN 1 ELSE 0 END) AS trials
         FROM tenants t LEFT JOIN subscriptions s ON s.tenant=t.id WHERE t.demo=0
@@ -95,6 +101,31 @@ export async function POST(request: NextRequest) {
         requireThat(!db.prepare('SELECT 1 FROM checkout_attempts WHERE invoice=? AND closed=0').get(body.id), 'A provider checkout is active for this invoice.', 409)
         db.prepare('UPDATE invoices SET paid=?,reference=? WHERE id=?').run(new Date().toISOString(), body.reference.trim(), body.id)
         audit(invoice.tenant, user.id, 'invoice:payment-recorded', body.id)
+        return
+      }
+      if (body.action === 'publish-announcement') {
+        requireThat(typeof body.message === 'string' && body.message.trim() && body.message.trim().length <= 500,
+          'Enter an announcement of up to 500 characters.')
+        db.prepare(`INSERT INTO platform_announcement(id,message,published) VALUES(1,?,?)
+          ON CONFLICT(id) DO UPDATE SET message=excluded.message,published=excluded.published`)
+          .run(body.message.trim(), new Date().toISOString())
+        audit(user.tenant, user.id, 'platform:announcement-published', 'platform-announcement')
+        return
+      }
+      if (body.action === 'clear-announcement') {
+        if (db.prepare('DELETE FROM platform_announcement WHERE id=1').run().changes) {
+          audit(user.tenant, user.id, 'platform:announcement-cleared', 'platform-announcement')
+        }
+        return
+      }
+      if (body.action === 'resolve-support-ticket') {
+        const reply = typeof body.reply === 'string' ? body.reply.trim() : ''
+        requireThat(typeof body.id === 'string' && reply && reply.length <= 750, 'Enter a support reply of up to 750 characters.')
+        const ticket = db.prepare('SELECT tenant,resolved FROM support_tickets WHERE id=?').get(body.id)
+        requireThat(ticket, 'Support ticket unavailable.', 404)
+        requireThat(!ticket.resolved, 'This support ticket is already resolved.', 409)
+        db.prepare('UPDATE support_tickets SET reply=?,resolved=? WHERE id=?').run(reply, new Date().toISOString(), body.id)
+        audit(String(ticket.tenant), user.id, 'support:resolved', body.id)
         return
       }
       requireThat(typeof body.tenant === 'string' && db.prepare('SELECT 1 FROM tenants WHERE id=? AND demo=0').get(body.tenant), 'Workspace unavailable.', 404)

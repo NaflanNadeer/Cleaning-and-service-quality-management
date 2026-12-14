@@ -623,6 +623,11 @@ export function transition(user: Actor, id: string, target: unknown, input: Reco
   }
   if (row.kind === 'requests' && next === 'Closed') row.data.closedAt = new Date().toISOString()
   if (row.kind === 'corrections' && next === 'Ready for review') {
+    if (input.remediation != null) {
+      requireThat(typeof input.remediation === 'string' && input.remediation.length <= 1000, 'Enter remediation notes of up to 1000 characters.')
+      if (input.remediation.trim()) row.data.remediation = input.remediation.trim()
+      else delete row.data.remediation
+    }
     notify(user.tenant, { role: 'management' }, 'review:' + id, 'Correction ready for review: ' + row.title)
   }
   if ((row.kind === 'requests' && next === 'In review') || (row.kind === 'corrections' && next === 'Verified')) {

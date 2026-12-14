@@ -1,4 +1,5 @@
 export const insightModes = {
+  'customer-feedback': 'Customer feedback analysis',
   attention: 'Sites that need attention',
   'report-draft': 'Service performance summary',
   trends: 'Recurring quality issues',

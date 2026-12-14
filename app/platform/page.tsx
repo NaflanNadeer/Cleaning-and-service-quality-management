@@ -5,6 +5,9 @@ import { useEffect, useState, type FormEvent } from 'react'
 
 type PlatformData = {
   asOf: string
+  announcement: { message: string; published: string } | null
+  scheduledJobs: { source: 'cron' | 'worker' | 'sqlite-backup'; started: string; finished: string | null; result: string; lastSuccess: string | null }[]
+  supportTickets: { id: string; workspace: string; subject: string; message: string; reply: string | null; resolved: string | null }[]
   subscriptions: { plan: string; workspaces: number; trials: number }[]
   tenants: { id: string; name: string; plan: string; trialEnd: number | null; recurringBilling: number; taxRate: number; siteLimit: number | null; employeeLimit: number | null; customerReports: number | null; intelligence: number | null; activeSites: number; activeEmployees: number; fileBytes: number; aiToday: number }[]
   invoices: { id: string; name: string; plan: string; amount: number; period: string; paid: string | null; reference: string | null; tax: number }[]
@@ -46,6 +49,8 @@ export default function Platform() {
     finally { setBusy(false) }
   }
   const numbers = new Intl.NumberFormat(locale === 'ar' ? 'ar-QA' : 'en-QA', { maximumFractionDigits: 2 })
+  const dateTime = new Intl.DateTimeFormat(locale === 'ar' ? 'ar-QA' : 'en-GB', { timeZone: 'Asia/Qatar', dateStyle: 'medium', timeStyle: 'short' })
+  const jobTime = (value: string | null) => value ? dateTime.format(new Date(value)) : '—'
   const entitlement = data?.tenants.find(tenant => tenant.id === entitlementTenant)
   const featureValue = (value: number | null | undefined) => value == null ? '' : value ? 'yes' : 'no'
   const code = <label>{t('Authenticator code')}<input name="code" inputMode="numeric" pattern="[0-9]{6}" required autoComplete="one-time-code" /></label>
@@ -53,6 +58,40 @@ export default function Platform() {
   return <main className="main"><div className="page-heading"><div><h1>{t('Platform administration')}</h1><p>{t('Manage subscriptions and reconcile externally received payments.')}</p></div><a href="/" className="button secondary">{t('Return to workspace')}</a></div>
     {error && <div className="alert" role="alert">{t(error)}</div>}
     {data && <>
+    <section className="panel table-panel">
+      <div className="panel-heading"><div><h2>{t('Background jobs and backups')}</h2><p>Asia/Qatar</p></div></div>
+      {data.scheduledJobs.length ? <div className="table-scroll"><table>
+        <thead><tr>{['Job source', 'Status', 'Last start', 'Last finish', 'Last success'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
+        <tbody>{data.scheduledJobs.map(job => <tr key={job.source}>
+          <td>{t(job.source === 'cron' ? 'Vercel Cron' : job.source === 'worker' ? 'Background worker' : 'SQLite backup')}</td>
+          <td>{t(job.result)}</td><td>{jobTime(job.started)}</td><td>{jobTime(job.finished)}</td><td>{jobTime(job.lastSuccess)}</td>
+        </tr>)}</tbody>
+      </table></div> : <p className="empty">{t('No job or backup runs recorded.')}</p>}
+    </section>
+    <section className="panel operator-form">
+      <h2>{t('Platform announcement')}</h2>
+      {data.announcement && <p dir="auto">{data.announcement.message}</p>}
+      <form className="form" onSubmit={event => void submit(event, 'publish-announcement')}>
+        <label>{t('Announcement message')}<textarea name="message" required maxLength={500} /></label>
+        {code}<button className="button primary" disabled={busy}>{t('Publish announcement')}</button>
+      </form>
+      {data.announcement && <form className="form" onSubmit={event => void submit(event, 'clear-announcement')}>
+        {code}<button className="button secondary" disabled={busy}>{t('Clear announcement')}</button>
+      </form>}
+    </section>
+    <section className="panel operator-form">
+      <h2>{t('Platform support')}</h2>
+      {!data.supportTickets.length && <p>{t('No support tickets.')}</p>}
+      {data.supportTickets.map(ticket => <details key={ticket.id}>
+        <summary dir="auto">{ticket.workspace} · {ticket.subject} · {t(ticket.resolved ? 'Resolved' : 'Open')}</summary>
+        <p dir="auto">{ticket.message}</p>
+        {ticket.resolved ? <p dir="auto">{ticket.reply}</p> : <form className="form" onSubmit={event => void submit(event, 'resolve-support-ticket')}>
+          <input type="hidden" name="id" value={ticket.id} />
+          <label>{t('Support reply')}<textarea name="reply" required maxLength={750} /></label>
+          {code}<button className="button secondary" disabled={busy}>{t('Reply and resolve')}</button>
+        </form>}
+      </details>)}
+    </section>
     <div className="dashboard-grid">
       <section className="panel table-panel">
         <div className="panel-heading"><h2>{t('Subscription distribution')}</h2></div>

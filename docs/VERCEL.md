@@ -15,7 +15,7 @@ The app initializes its schema on the first API request. The Neon database role 
 
 Open the latest production deployment using **Visit** from its Vercel deployment page. If that address serves SiteOps but the public domain returns Vercel’s `404 NOT_FOUND`, check that the public domain is assigned to the same project and points to that production deployment. If the desired domain is unavailable, copy the production address Vercel lists under **Domains**. Update `SITEOPS_PUBLIC_URL` to match and redeploy.
 
-An app setup screen or a 503 from `/api/siteops` means the request reached SiteOps. Check the production database variables and runtime logs there.
+An app setup screen or a 503 from `/api/siteops` means the request reached SiteOps. Check the production database variables and runtime logs there. The runtime log entry `SiteOps backend failure` identifies the failure stage, selected variable name, and sanitized error code.
 
 ## Existing SQLite data
 
@@ -38,3 +38,10 @@ Run the supplied Docker image as an HTTPS service with a durable volume at `/dat
 Set Stripe and SMTP keys on the host handling the API. For invoice checkout, register the public `/api/payment-webhook` endpoint for `checkout.session.completed` and `checkout.session.expired` and set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. Verify test checkout and QAR support before using live keys.
 
 Field submissions send checklist responses and up to 4 MB total photo data in one request. If your deployment uses an external gateway, allow 4.1 MB for these authenticated requests.
+
+
+## Opt-in notification channels
+
+- For browser push, generate a VAPID key pair with `npx web-push generate-vapid-keys`. Set `SITEOPS_VAPID_PUBLIC_KEY`, `SITEOPS_VAPID_PRIVATE_KEY`, and `SITEOPS_VAPID_SUBJECT` (a valid mailto or HTTPS contact). Members enable browser notifications for the active workspace from their profile. The push itself only indicates there is a new notification.
+- For WhatsApp, set `SITEOPS_WHATSAPP_NUMBER` (international digits for the business number), `SITEOPS_WHATSAPP_PHONE_ID`, `SITEOPS_WHATSAPP_TOKEN`, `SITEOPS_WHATSAPP_APP_SECRET`, `SITEOPS_WHATSAPP_VERIFY_TOKEN`, `SITEOPS_WHATSAPP_TEMPLATE`, and `SITEOPS_WHATSAPP_GRAPH_VERSION` (for example, a supported Meta version in the form `vNN.0`). `SITEOPS_WHATSAPP_TEMPLATE_LANGUAGE` defaults to `en`. Configure Meta to send message webhooks to `/api/whatsapp-webhook`. Use an approved generic template with no parameters. Members confirm opt-in by sending a one-time message from WhatsApp.
+- Scheduled delivery uses workspace notification quiet hours, defaulting to 22:00–07:00 in Qatar. Use the existing worker or Cron setup for delivery. Verify receipt on a test device before enabling the channels for customers.

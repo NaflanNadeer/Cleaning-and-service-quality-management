@@ -1,3 +1,5 @@
+import { beginWhatsAppLink, disconnectWhatsApp, whatsappSetting } from '../../../lib/notification-whatsapp'
+import { pushPublicKey, subscribePush, unsubscribePush } from '../../../lib/notification-push'
 import { supplierAllocationRows } from '../../../lib/purchasing'
 import { configureXero, disconnectXero, syncXeroBills, confirmXeroDraftBill, sendXeroDraftBill, xeroAvailable, xeroConnection } from '../../../lib/xero-sync'
 import { forecastContracts } from '../../../lib/contract-forecast'
@@ -7,7 +9,7 @@ import { availableOperationalReports, isOperationalReport, operationalReportRows
 import { notify } from '../../../lib/notifications'
 import { clearIdentitySessions, createWorkspace, identities, identityFor, memberships } from '../../../lib/workspaces'
 import { deliverySettings, updateDelivery } from '../../../lib/notification-email'
-import { insight } from '../../../lib/intelligence'
+import { askOperations, draftContractScope, insight, translateInstructions } from '../../../lib/intelligence'
 import { recoveryEmailEnabled, sendRecoveryEmail } from '../../../lib/recovery-email'
 import { issueAccountLink, redeemAccountLink } from '../../../lib/account-links'
 import { checkoutEnabled, startCheckout } from '../../../lib/checkout'
@@ -322,6 +324,12 @@ export async function GET(req: NextRequest) {
       accountingIntegration: user.role === 'owner' ? all.some(row => row.kind === 'accounting-key' && row.status === 'Active') : undefined,
       operationalReports, permissions: customRole ? permissions : undefined,
       accounts, events, scopedSite, notificationSettings: user.demo ? undefined : deliverySettings(user.id), aiPolish: isManager(user) && !!process.env.SITEOPS_OPENAI_KEY && !user.demo,
+      supportTickets: user.role === 'owner' && !user.demo
+        ? db.prepare('SELECT id,subject,message,created,reply,resolved FROM support_tickets WHERE tenant=? ORDER BY created DESC,id LIMIT 50').all(user.tenant)
+        : undefined,
+      whatsapp: user.demo ? undefined : whatsappSetting(user.id),
+      pushKey: user.demo ? undefined : pushPublicKey(),
+      announcement: user.demo ? null : db.prepare('SELECT message,published FROM platform_announcement WHERE id=1').get() ?? null,
       billing: (user.role === 'owner' || workspaceRole(user) === 'finance-officer') && !user.demo ? { checkout: user.role === 'owner' && checkoutEnabled(), automatic: user.role === 'owner' && !!automaticPaymentSetting(user.tenant)?.method, invoices: db.prepare('SELECT i.id,i.plan,i.amount_minor AS amount,i.period,i.paid,i.reference,COALESCE(x.tax_minor,0) AS tax,a.status AS "automaticStatus" FROM invoices i LEFT JOIN invoice_tax x ON x.invoice=i.id LEFT JOIN automatic_payment_attempts a ON a.invoice=i.id WHERE i.tenant=? ORDER BY i.period DESC LIMIT 100').all(user.tenant) } : undefined, notifications: customRole ? [] : db.prepare('SELECT event_key AS id,message,created,read FROM notifications WHERE account=? ORDER BY created DESC LIMIT 40').all(user.id), subscription: isManager(user) ? subscription(user.tenant, user.demo) : undefined,
     })
   } catch (error) { return errorResponse(error) }
@@ -595,6 +603,9 @@ export async function POST(req: NextRequest) {
         return session(req, createWorkspace(name, { identity }), true)
       })
     }
+    if (action === 'ask-operations') return json({ insight: await askOperations(requestUser, body.question) })
+    if (action === 'draft-contract-scope') return json({ draft: await draftContractScope(requestUser, body.excerpt, body.locale) })
+    if (action === 'translate-instructions') return json({ draft: await translateInstructions(requestUser, body.instructions, body.target) })
     if (action === 'insight') return json({ insight: await insight(requestUser, body.mode, body.polish === true) })
     if (action === 'setup-automatic-payment') return json({ url: await startAutomaticPaymentSetup(requestUser) })
     if (action === 'confirm-xero-draft-bill') return json(await confirmXeroDraftBill(requestUser, id, body.xeroId))
@@ -605,6 +616,50 @@ export async function POST(req: NextRequest) {
       const user = getActor(req)
       requireThat(user.id === requestUser.id, 'Workspace changed in another tab. Reopen this page.', 409)
       switch (action) {
+        case 'link-whatsapp':
+          requireThat(!user.demo, 'Permission denied.', 403)
+          return { url: beginWhatsAppLink(user.id) }
+        case 'disconnect-whatsapp':
+          requireThat(!user.demo, 'Permission denied.', 403)
+          disconnectWhatsApp(user.id)
+          break
+        case 'subscribe-push':
+          requireThat(!user.demo, 'Permission denied.', 403)
+          subscribePush(user.id, body)
+          break
+        case 'unsubscribe-push':
+          requireThat(!user.demo, 'Permission denied.', 403)
+          return { removed: unsubscribePush(user.id, body.endpoint) }
+        case 'export-workspace': {
+          requireThat(user.role === 'owner' && !user.demo, 'Permission denied.', 403)
+          const identity = identityFor(user.id)
+          if (db.prepare('SELECT 1 FROM second_factors WHERE account=? AND enabled=1').get(identity)) {
+            requireThat(useSecondFactor(identity, body.code), 'Enter a valid, unused authenticator code.', 401)
+          }
+          const records = entries(user.tenant).filter(row => visible(user, row)).map(row => {
+            const data = { ...row.data }
+            delete data.qr
+            return { id: row.id, kind: row.kind, title: row.title, status: row.status, created: row.created, data }
+          })
+          const recordIds = new Set(records.map(row => row.id))
+          const attachments = db.prepare('SELECT id,entry,media,LENGTH(content) AS bytes FROM files WHERE tenant=? ORDER BY id')
+            .all(user.tenant).filter(file => recordIds.has(String(file.entry)))
+          audit(user.tenant, user.id, 'workspace:exported', user.tenant)
+          return { archive: { version: 1, exportedAt: new Date().toISOString(), workspace: { id: user.tenant, name: user.name }, records, attachments } }
+        }
+        case 'submit-support-ticket': {
+          requireThat(user.role === 'owner' && !user.demo, 'Permission denied.', 403)
+          const subject = typeof body.subject === 'string' ? body.subject.trim() : ''
+          const message = typeof body.message === 'string' ? body.message.trim() : ''
+          requireThat(subject && subject.length <= 120 && message && message.length <= 750, 'Enter a support subject and a message of up to 750 characters.')
+          const existing = db.prepare('SELECT id FROM support_tickets WHERE tenant=? AND subject=? AND message=? AND resolved IS NULL').get(user.tenant, subject, message)
+          if (existing) return { id: existing.id }
+          const ticket = randomUUID()
+          db.prepare('INSERT INTO support_tickets(id,tenant,subject,message,created) VALUES(?,?,?,?,?)')
+            .run(ticket, user.tenant, subject, message, new Date().toISOString())
+          audit(user.tenant, user.id, 'support:submitted', ticket)
+          return { id: ticket }
+        }
         case 'create': return { id: create(user, String(body.module), body) }
         case 'allocate-contract-overhead': return { ids: allocateContractOverhead(user, body) }
         case 'allocate-shift-labour': return { id: allocateShiftLabour(user, id, body.hourlyRate) }

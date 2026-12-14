@@ -1,12 +1,9 @@
-import { runAutomaticPayments } from '../lib/automatic-payments'
-import { deliverNotifications } from '../lib/notification-email'
 import { db } from '../lib/db'
-import { runScheduledWork } from '../lib/scheduled-work'
+import { runScheduledBatch } from '../lib/scheduled-batch'
 
-let delivery: Promise<void> | undefined
+let delivery: Promise<boolean | void> | undefined
 function run() {
-  runScheduledWork()
-  delivery ??= runAutomaticPayments().then(deliverNotifications).catch(() => console.error('Notification delivery batch failed.')).finally(() => { delivery = undefined })
+  delivery ??= runScheduledBatch('worker').catch(() => console.error('Could not record background job status.')).finally(() => { delivery = undefined })
 }
 run()
 const clock = setInterval(run, 60_000)
