@@ -50,7 +50,7 @@ These are rounded engineering estimates of completion within each workstream. Th
 | Additional workforce languages | 0% | Select and implement the additional locales. |
 | External sign-in | 85% estimated | Verify live Google and Microsoft Entra consent, linking, MFA and callbacks. Both providers are available as optional linked sign-in methods. |
 | Direct accounting and Saqrih integrations | 50% | Verify Xero bill synchronization with a real connection, add accounting connectors, and connect the Compliance feed and Quotation Studio to their target products. |
-| Forecasting | 70% | Compare the last completed month against estimates derived from costs known at that time. Tune assumptions and validate accuracy on real workspace data. |
+| Forecasting | 75% | Review three months of backtests, comparison coverage and mean absolute cost error against real workspace data, then tune the forecast assumptions. |
 | Profitability accounting | 88% | Verify labour, overhead and supplier invoice allocation and reconciliation against real accounts. Shared overhead supports equal allocation across eligible contracts with audited batch reversal. |
 | Automated billing and payments | 80% | Verify Stripe onboarding and collection end to end, and add jurisdiction-specific tax automation. |
 | Automated WhatsApp and web push | Implemented locally | Configure production VAPID keys and a Meta WhatsApp Business number, verify the approved template and test live delivery. |
@@ -58,6 +58,6 @@ These are rounded engineering estimates of completion within each workstream. Th
 | AI assistants | 94% estimated | Verify live translation, contract-scope drafting, and report summaries with the configured provider. Operations questions use scoped analyses. Provider drafts require a configured OpenAI key and explicitly submitted text or aggregate counts. |
 | Production readiness | 40% | Verify production Neon and Vercel, run load and recovery drills, and complete security review and commercial rollout. |
 
-Live provider verification in this environment has no configured provider secrets. GitHub push and deployment are deferred.
+Live provider verification in this environment has no configured provider secrets. Production rollout requires live provider verification.
 
 A deployed Neon database can use the SQLite import command when migrating an existing workspace. See [Vercel deployment](VERCEL.md) for connection variables and setup verification.

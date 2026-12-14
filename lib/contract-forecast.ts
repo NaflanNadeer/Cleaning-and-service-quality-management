@@ -37,8 +37,11 @@ export function forecastContracts(contracts: Entry[], rows: Entry[], today: stri
     families.set(root.id, family)
   }
 
-  const validationMonth = history[0]
-  const validationHistory = [...history.slice(1), previousReportingMonth(history[2])]
+  const comparisonPeriods = history.map(month => {
+    const first = previousReportingMonth(month)
+    const second = previousReportingMonth(first)
+    return { month, basisMonths: [first, second, previousReportingMonth(second)] }
+  })
   const results = [...families].map(([id, family]) => {
     const issued = family.filter(contract => ['Active', 'Expired'].includes(contract.status))
     const monthly = (month: string, cutoff?: string, includeCosts = true) => {
@@ -78,20 +81,34 @@ export function forecastContracts(contracts: Entry[], rows: Entry[], today: stri
       return { month, coveredDays: days, revenue, costs, contribution: costs === null ? null : revenue - costs }
     })
     const title = versions.get(id)?.title ?? family[0].title
-    const actual = monthly(validationMonth)
-    const prior = actual.days ? costBasis(validationHistory, validationMonth + '-01') : null
-    const validation = actual.days ? {
-      id, title,
-      estimate: prior?.days ? Math.round(prior.costs * actual.days / prior.days) : null,
-      recorded: actual.observedDays ? actual.recordedCosts : null,
-    } : null
+    const validation = comparisonPeriods.map(({ month, basisMonths }) => {
+      const actual = monthly(month)
+      if (!actual.days) return null
+      const prior = costBasis(basisMonths, month + '-01')
+      return {
+        id, title,
+        estimate: prior.days ? Math.round(prior.costs * actual.days / prior.days) : null,
+        recorded: actual.observedDays ? actual.recordedCosts : null,
+      }
+    })
     return { forecast: { id, title, observedMonths: basis.months, periods }, validation }
+  })
+
+  const validationPeriods = comparisonPeriods.map(({ month }, index) => {
+    const rows = results.flatMap(result => result.validation[index] ?? [])
+    const errors = rows.flatMap(({ estimate, recorded }) =>
+      estimate === null || recorded === null ? [] : [Math.abs(estimate - recorded)])
+    return {
+      month, rows, compared: errors.length,
+      meanAbsoluteError: errors.length ? Math.round(errors.reduce((sum, error) => sum + error, 0) / errors.length) : null,
+    }
   })
 
   return {
     months,
     contracts: results.map(result => result.forecast).filter(result => result.periods.some(period => period.coveredDays)),
-    validationMonth,
-    validation: results.flatMap(result => result.validation ? [result.validation] : []),
+    validationMonth: validationPeriods[0].month,
+    validation: validationPeriods[0].rows,
+    validationPeriods,
   }
 }

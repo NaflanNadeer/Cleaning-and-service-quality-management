@@ -141,17 +141,18 @@ function ContractForecast({ locale, account }: { locale: Locale; account: string
             <td>{period.contribution === null ? '—' : currency(period.contribution)}</td><td>{contract.observedMonths}</td></tr>
         ))}</tbody>
       </table></div>}
-    {!!current?.data?.validation?.length && <><div className="panel-heading"><div>
-      <h3>{t('Forecast check for the last completed month')} · {current.data.validationMonth}</h3>
+    {current?.data?.validationPeriods.some(period => period.rows.length > 0) && <><div className="panel-heading"><div>
+      <h3>{t('Forecast checks for completed months')}</h3>
       <p>{t('The estimate uses costs entered before the comparison month. The comparison reflects the contract dates and ledger currently on file.')}</p>
-    </div></div><div className="table-scroll"><table>
+    </div></div>{current.data.validationPeriods.filter(period => period.rows.length > 0).map(period => <div key={period.month} className="table-scroll"><table>
+      <caption>{period.month} · {t('Contracts compared')}: {period.compared}/{period.rows.length} · {t('Mean absolute error')}: {period.meanAbsoluteError === null ? '—' : currency(period.meanAbsoluteError)}</caption>
       <thead><tr>{['Contract', 'Estimated costs', 'Recorded costs', 'Estimate minus recorded costs'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
-      <tbody>{current.data.validation.map(row => <tr key={row.id}>
+      <tbody>{period.rows.map(row => <tr key={row.id}>
         <td>{row.title}</td><td>{row.estimate === null ? t('Insufficient cost data') : currency(row.estimate)}</td>
         <td>{row.recorded === null ? t('Insufficient cost data') : currency(row.recorded)}</td>
         <td>{row.estimate === null || row.recorded === null ? '—' : currency(row.estimate - row.recorded)}</td>
       </tr>)}</tbody>
-    </table></div></>}
+    </table></div>)}</>}
   </section>
 }
 type ContractDriver = {

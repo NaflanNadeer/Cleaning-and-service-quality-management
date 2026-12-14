@@ -1476,6 +1476,18 @@ test('contract forecast prorates active revenue and estimates costs from complet
     id: comparison, title: 'Historical comparison contract', estimate: historicalDays * 500, recorded: 10000,
   })
   assert.equal(historical.validation.find(row => row.id === contract).estimate, null)
+  const [latestCheck, olderCheck, emptyCheck] = historical.validationPeriods
+  assert.deepEqual(latestCheck, {
+    month: historical.validationMonth, rows: historical.validation, compared: 1,
+    meanAbsoluteError: Math.abs(historicalDays * 500 - 10000),
+  })
+  assert.equal(olderCheck.month, olderStart.slice(0, 7))
+  assert.equal(olderCheck.compared, 0)
+  assert.equal(olderCheck.meanAbsoluteError, null)
+  assert.deepEqual(olderCheck.rows, [{
+    id: comparison, title: 'Historical comparison contract', estimate: null, recorded: earlier.getUTCDate() * 500 + 50000,
+  }])
+  assert.deepEqual(emptyCheck.rows, [])
 })
 
 
