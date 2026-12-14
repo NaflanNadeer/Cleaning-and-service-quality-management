@@ -1,6 +1,12 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "Neon recovery settings": "إعدادات استعادة Neon",
+  "Checking recovery settings…": "جارٍ التحقق من إعدادات الاستعادة…",
+  "Check configured recovery window": "تحقق من نافذة الاستعادة المهيأة",
+  "Neon recovery settings could not be verified.": "تعذّر التحقق من إعدادات استعادة Neon.",
+  "Configured retention in hours": "مدة الاحتفاظ المهيأة بالساعات",
+  "Checked at": "وقت التحقق",
   "Draft contract scope": "إعداد مسودة نطاق العقد",
   "Contract excerpt": "مقتطف من العقد",
   "The excerpt you enter is sent to the drafting provider.": "يُرسل المقتطف الذي تدخله إلى مزوّد إعداد المسودات.",

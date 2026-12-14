@@ -50,7 +50,7 @@ before(async () => {
   }
   const { DATABASE_URL, POSTGRES_URL, STORAGE_DATABASE_URL, SITEOPS_BACKEND_URL, VERCEL, ...testEnvironment } = process.env
   server = spawn(process.execPath, ['--require', './tests/provider-fixtures.cjs', 'node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(port)], {
-    env: { ...testEnvironment, ...(pgUrl ? { DATABASE_URL: pgUrl.href, VERCEL: '1', CRON_SECRET: 'test-cron-secret' } : {}), SITEOPS_INTEGRATION_KEY: '1a'.repeat(32), SITEOPS_GOOGLE_CLIENT_ID: 'synthetic-google-client', SITEOPS_GOOGLE_CLIENT_SECRET: 'synthetic-google-secret', SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, SITEOPS_VAPID_PUBLIC_KEY: vapid.publicKey, SITEOPS_VAPID_PRIVATE_KEY: vapid.privateKey,
+    env: { ...testEnvironment, ...(pgUrl ? { DATABASE_URL: pgUrl.href, VERCEL: '1', CRON_SECRET: 'test-cron-secret', SITEOPS_NEON_API_KEY: 'synthetic-neon-key', SITEOPS_NEON_PROJECT_ID: 'siteops-test', SITEOPS_NEON_BRANCH_ID: 'br-test' } : {}), SITEOPS_INTEGRATION_KEY: '1a'.repeat(32), SITEOPS_GOOGLE_CLIENT_ID: 'synthetic-google-client', SITEOPS_GOOGLE_CLIENT_SECRET: 'synthetic-google-secret', SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, SITEOPS_VAPID_PUBLIC_KEY: vapid.publicKey, SITEOPS_VAPID_PRIVATE_KEY: vapid.privateKey,
       SITEOPS_OPENAI_KEY: 'synthetic-ai-key', SITEOPS_VAPID_SUBJECT: 'mailto:ops@example.test', SITEOPS_WHATSAPP_NUMBER: '97455551234', SITEOPS_WHATSAPP_PHONE_ID: '123456789',
       SITEOPS_WHATSAPP_TOKEN: 'synthetic-wa-token', SITEOPS_WHATSAPP_APP_SECRET: 'synthetic-wa-secret',
       SITEOPS_WHATSAPP_VERIFY_TOKEN: 'synthetic-wa-verify', SITEOPS_WHATSAPP_TEMPLATE: 'siteops_notice', SITEOPS_WHATSAPP_GRAPH_VERSION: 'v24.0', STRIPE_SECRET_KEY: 'synthetic-provider-key', STRIPE_WEBHOOK_SECRET: 'synthetic-webhook-secret' },
@@ -92,8 +92,8 @@ function client(source) {
       return data
     },
     get: suffix => fetch(base + '/api/siteops' + (suffix || ''), { headers: { cookie } }),
-    platform(payload) {
-      return fetch(base + '/api/platform', payload ? { method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' }, body: JSON.stringify(payload) } : { headers: { cookie } })
+    platform(payload, query = '') {
+      return fetch(base + '/api/platform' + query, payload ? { method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' }, body: JSON.stringify(payload) } : { headers: { cookie } })
     },
   }
 }
@@ -351,6 +351,16 @@ test('one-time invitations, authenticator, and platform access', async () => {
   await owner.send({ ...site, title: 'Site room', kind: 'Room', parent: root })
   await fixture('INSERT INTO ai_usage VALUES(?,?,?) RETURNING requests', operator.tenant, data.asOf, 3)
   const dashboard = await (await owner.platform()).json()
+  assert.equal(dashboard.neonRecoveryAvailable, Boolean(pgUrl))
+  const recovery = cookie => fetch(base + '/api/platform?neon-recovery=1', { headers: { cookie } })
+  assert.equal((await recovery('')).status, 403)
+  const check = await owner.platform(undefined, '?neon-recovery=1')
+  assert.equal(check.status, pgUrl ? 200 : 503)
+  if (pgUrl) {
+    const { recovery: data } = await check.json()
+    assert.equal(data.retentionSeconds, 86400)
+    assert.ok(Number.isFinite(Date.parse(data.checkedAt)))
+  }
   const usage = dashboard.tenants.find(item => item.id === operator.tenant)
   assert.deepEqual([usage.activeSites, usage.activeEmployees, usage.fileBytes, usage.aiToday], [1, 0, 0, 3])
   assert.equal(usage.entries, undefined)

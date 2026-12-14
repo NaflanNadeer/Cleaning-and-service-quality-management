@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 
 type PlatformData = {
   asOf: string
+  neonRecoveryAvailable: boolean
   announcement: { message: string; published: string } | null
   scheduledJobs: { source: 'cron' | 'worker' | 'sqlite-backup'; started: string; finished: string | null; result: string; lastSuccess: string | null }[]
   supportTickets: { id: string; workspace: string; subject: string; message: string; reply: string | null; resolved: string | null }[]
@@ -25,6 +26,23 @@ export default function Platform() {
   const [error, setError] = useState('')
   const [entitlementTenant, setEntitlementTenant] = useState('')
   const [busy, setBusy] = useState(false)
+  const [neonRecovery, setNeonRecovery] = useState<{ retentionSeconds: number; checkedAt: string }>()
+  const [neonChecking, setNeonChecking] = useState(false)
+  const [neonError, setNeonError] = useState(false)
+  async function checkNeonRecovery() {
+    setNeonChecking(true)
+    setNeonError(false)
+    setNeonRecovery(undefined)
+    try {
+      const response = await fetch('/api/platform?neon-recovery=1', { cache: 'no-store' })
+      if (!response.ok) throw new Error()
+      setNeonRecovery((await response.json()).recovery)
+    } catch {
+      setNeonError(true)
+    } finally {
+      setNeonChecking(false)
+    }
+  }
   async function refresh() {
     const response = await fetch('/api/platform', { cache: 'no-store' })
     const body = await response.json()
@@ -58,6 +76,15 @@ export default function Platform() {
   return <main className="main"><div className="page-heading"><div><h1>{t('Platform administration')}</h1><p>{t('Manage subscriptions and reconcile externally received payments.')}</p></div><a href="/" className="button secondary">{t('Return to workspace')}</a></div>
     {error && <div className="alert" role="alert">{t(error)}</div>}
     {data && <>
+    {data.neonRecoveryAvailable && <section className="panel operator-form">
+      <h2>{t('Neon recovery settings')}</h2>
+      <button type="button" className="button secondary" disabled={neonChecking} onClick={() => void checkNeonRecovery()}>
+        {t(neonChecking ? 'Checking recovery settings…' : 'Check configured recovery window')}
+      </button>
+      {neonError && <p role="alert">{t('Neon recovery settings could not be verified.')}</p>}
+      {neonRecovery && <p role="status">{t('Configured retention in hours')} · {numbers.format(neonRecovery.retentionSeconds / 3600)}
+        {' · '}{t('Checked at')} {jobTime(neonRecovery.checkedAt)}</p>}
+    </section>}
     <section className="panel table-panel">
       <div className="panel-heading"><div><h2>{t('Background jobs and backups')}</h2><p>Asia/Qatar</p></div></div>
       {data.scheduledJobs.length ? <div className="table-scroll"><table>

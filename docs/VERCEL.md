@@ -45,3 +45,8 @@ Field submissions send checklist responses and up to 4 MB total photo data in on
 - For browser push, generate a VAPID key pair with `npx web-push generate-vapid-keys`. Set `SITEOPS_VAPID_PUBLIC_KEY`, `SITEOPS_VAPID_PRIVATE_KEY`, and `SITEOPS_VAPID_SUBJECT` (a valid mailto or HTTPS contact). Members enable browser notifications for the active workspace from their profile. The push itself only indicates there is a new notification.
 - For WhatsApp, set `SITEOPS_WHATSAPP_NUMBER` (international digits for the business number), `SITEOPS_WHATSAPP_PHONE_ID`, `SITEOPS_WHATSAPP_TOKEN`, `SITEOPS_WHATSAPP_APP_SECRET`, `SITEOPS_WHATSAPP_VERIFY_TOKEN`, `SITEOPS_WHATSAPP_TEMPLATE`, and `SITEOPS_WHATSAPP_GRAPH_VERSION` (for example, a supported Meta version in the form `vNN.0`). `SITEOPS_WHATSAPP_TEMPLATE_LANGUAGE` defaults to `en`. Configure Meta to send message webhooks to `/api/whatsapp-webhook`. Use an approved generic template with no parameters. Members confirm opt-in by sending a one-time message from WhatsApp.
 - Scheduled delivery uses workspace notification quiet hours, defaulting to 22:00–07:00 in Qatar. Use the existing worker or Cron setup for delivery. Verify receipt on a test device before enabling the channels for customers.
+
+
+## Managed Neon recovery
+
+Set `SITEOPS_NEON_API_KEY`, `SITEOPS_NEON_PROJECT_ID`, and `SITEOPS_NEON_BRANCH_ID` in the server environment alongside the database connection. Use a key scoped to the configured project where available. Platform operators can check the branch and its project-level recovery retention in **Platform administration**. A successful check verifies the settings returned by Neon. Run an isolated restore drill to demonstrate recoverability.

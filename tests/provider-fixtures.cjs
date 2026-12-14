@@ -3,6 +3,12 @@ const xeroDrafts = new Map()
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url)
   const headers = new Headers(init?.headers)
+  if (url.origin === 'https://console.neon.tech') {
+    if (headers.get('authorization') !== 'Bearer synthetic-neon-key') return new Response(null, { status: 401 })
+    if (url.pathname === '/api/v2/projects/siteops-test') return Response.json({ project: { id: 'siteops-test', history_retention_seconds: 86400 } })
+    if (url.pathname === '/api/v2/projects/siteops-test/branches/br-test') return Response.json({ branch: { id: 'br-test' } })
+    return new Response(null, { status: 404 })
+  }
   if (url.origin === 'https://api.openai.com') {
     const body = JSON.parse(init?.body ?? '{}')
     if (headers.get('authorization') === 'Bearer synthetic-ai-key' && body.messages?.[1]?.content === 'Check the entrance.' &&

@@ -1,3 +1,4 @@
+import { neonRecoveryAvailable, readNeonRecovery } from '../../../lib/neon-recovery'
 import { NextRequest, NextResponse } from 'next/server'
 import { minorUnits } from '../../../lib/contract-metrics'
 import { qatarDate } from '../../../lib/catalog'
@@ -23,13 +24,18 @@ function failed(error: unknown) {
   return json({ error: 'Platform operation failed.' }, 500)
 }
 
-export function GET(request: NextRequest) {
+export async function GET(request: NextRequest) {
   try {
     operator(request)
+    if (request.nextUrl.searchParams.has('neon-recovery')) {
+      const recovery = await readNeonRecovery().catch(() => undefined)
+      return recovery ? json({ recovery }) : json({ error: 'Neon recovery settings could not be verified.' }, 503)
+    }
     const locationKind = db instanceof PostgresDatabase ? "(e.data::jsonb ->> 'kind')" : "json_extract(e.data, '$.kind')"
     const today = qatarDate()
     return json({
       asOf: today,
+      neonRecoveryAvailable: neonRecoveryAvailable(),
       announcement: db.prepare('SELECT message,published FROM platform_announcement WHERE id=1').get() ?? null,
       scheduledJobs: db.prepare(`SELECT source,started,finished,result,last_success AS "lastSuccess"
         FROM scheduled_job_status ORDER BY source`).all(),
