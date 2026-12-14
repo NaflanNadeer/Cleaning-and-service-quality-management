@@ -17,7 +17,11 @@ const config: NextConfig = {
   serverExternalPackages: ['pg', 'synckit', 'pdfkit'],
   outputFileTracingIncludes: {
     '/api/siteops': ['./assets/fonts/DejaVuSans.ttf'],
-    '/api/**/*': ['./lib/postgres-worker.cjs', './node_modules/pg/**/*', './node_modules/synckit/**/*'],
+    // The runtime worker path keeps Next's tracer from following the worker's imports.
+    '/api/**/*': [
+      './lib/postgres-worker.cjs', './node_modules/pg*/**/*', './node_modules/postgres-*/**/*',
+      './node_modules/split2/**/*', './node_modules/xtend/**/*', './node_modules/synckit/**/*',
+    ],
   },
   async rewrites() {
     return {

@@ -33,7 +33,7 @@ The Saqrih Compliance feed exports tenant-scoped equipment service and training 
 ## Local release verification
 
 - The completion branch passed the production build, 27 PostgreSQL integration tests, and 26 SQLite integration tests. One PostgreSQL-specific test is skipped under SQLite.
-- A local readiness run passed 120 signed-in snapshot requests at eight concurrent clients. A separate SQLite copy passed isolated restore and integrity checks. Production provider checks are tracked below.
+- A local readiness run passed 120 signed-in snapshot requests at eight concurrent clients. A separate SQLite copy passed isolated restore and integrity checks. Production provider checks are tracked below. The Vercel function trace was copied to an isolated directory and successfully connected to PostgreSQL using only its bundled runtime dependencies.
 
 - Synthetic provider tests exercise Google account linking, SiteOps MFA and one-time challenge consumption, alongside Stripe card consent, signed setup confirmation, and single collection of an eligible invoice.
 - The SQLite backup passed an isolated restore and integrity checks. A local PostgreSQL dump restored one demo workspace and 49 records into a separate database.
