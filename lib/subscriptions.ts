@@ -28,7 +28,9 @@ export function subscription(tenant: string, demo: number) {
 
 export function issueMonthlyInvoice(tenant: string, period: string, plan: Plan, actor: string) {
   const id = randomUUID()
-  const rule = db.prepare('SELECT rate_basis_points FROM billing_tax_rules WHERE tenant=?').get(tenant)
+  const rule = db.prepare(`SELECT rate_basis_points FROM billing_tax_schedule
+    WHERE tenant=? AND effective_period<=? ORDER BY effective_period DESC LIMIT 1`).get(tenant, period)
+    ?? db.prepare('SELECT rate_basis_points FROM billing_tax_rules WHERE tenant=?').get(tenant)
   const rate = Number(rule?.rate_basis_points ?? 0)
   const net = plans[plan].monthlyQar * 100
   const tax = Math.round(net * rate / 10_000)

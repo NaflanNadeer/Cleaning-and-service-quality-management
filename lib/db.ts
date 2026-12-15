@@ -69,6 +69,10 @@ const schema = `
   CREATE TABLE IF NOT EXISTS billing_tax_rules(
     tenant TEXT PRIMARY KEY REFERENCES tenants(id), rate_basis_points INTEGER NOT NULL CHECK(rate_basis_points>=0)
   );
+  CREATE TABLE IF NOT EXISTS billing_tax_schedule(
+    tenant TEXT NOT NULL REFERENCES tenants(id), effective_period TEXT NOT NULL,
+    rate_basis_points INTEGER NOT NULL CHECK(rate_basis_points>=0), PRIMARY KEY(tenant,effective_period)
+  );
   CREATE TABLE IF NOT EXISTS invoice_tax(
     invoice TEXT PRIMARY KEY REFERENCES invoices(id), net_minor INTEGER NOT NULL,
     tax_minor INTEGER NOT NULL, rate_basis_points INTEGER NOT NULL

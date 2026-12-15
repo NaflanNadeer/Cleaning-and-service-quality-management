@@ -68,6 +68,8 @@ export async function GET(request: NextRequest) {
           LEFT JOIN subscription_entitlements e ON e.tenant=t.id LEFT JOIN operational_usage u ON u.tenant=t.id
           LEFT JOIN storage f ON f.tenant=t.id LEFT JOIN ai_usage a ON a.tenant=t.id AND a.day=?
         ORDER BY t.name,t.id`).all(today),
+      taxSchedule: db.prepare(`SELECT s.tenant,t.name,s.effective_period AS period,s.rate_basis_points AS rate
+        FROM billing_tax_schedule s JOIN tenants t ON t.id=s.tenant ORDER BY period DESC,t.name LIMIT 500`).all(),
       invoices: db.prepare(`SELECT i.id,t.name,i.plan,i.amount_minor AS amount,i.period,i.paid,i.reference,COALESCE(x.tax_minor,0) AS tax
         FROM invoices i JOIN tenants t ON t.id=i.tenant LEFT JOIN invoice_tax x ON x.invoice=i.id ORDER BY i.issued DESC LIMIT 500`).all(),
     })
@@ -155,6 +157,14 @@ export async function POST(request: NextRequest) {
       if (body.action === 'billing-tax') {
         requireThat(typeof body.rate === 'string' && /^\d{1,3}(\.\d{1,2})?$/.test(body.rate), 'Enter a tax rate with up to two decimal places.')
         const rate = minorUnits(body.rate)
+        const period = body.effectivePeriod
+        if (period !== undefined && period !== '') {
+          requireThat(typeof period === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(period), 'Choose a valid tax effective month.')
+          db.prepare(`INSERT INTO billing_tax_schedule VALUES(?,?,?) ON CONFLICT(tenant,effective_period)
+            DO UPDATE SET rate_basis_points=excluded.rate_basis_points`).run(body.tenant, period, rate)
+          audit(body.tenant, user.id, 'invoice:tax-rate-scheduled', body.tenant + ':' + period)
+          return
+        }
         db.prepare('INSERT INTO billing_tax_rules VALUES(?,?) ON CONFLICT(tenant) DO UPDATE SET rate_basis_points=excluded.rate_basis_points')
           .run(body.tenant, rate)
         audit(body.tenant, user.id, 'invoice:tax-rate-updated', body.tenant)

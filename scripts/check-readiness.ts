@@ -1,5 +1,9 @@
+import { readNeonRecovery } from '../lib/neon-recovery'
+
 const site = process.env.SITEOPS_PUBLIC_URL
 const includeProviders = process.argv.includes('--providers')
+const requireNeonRecovery = process.argv.includes('--require-neon-recovery')
+const requireMicrosoft = process.argv.includes('--require-microsoft')
 const requirePostgres = process.argv.includes('--require-postgres')
 
 async function check(label: string, verify: () => Promise<boolean>) {
@@ -59,6 +63,25 @@ async function readiness() {
       if (!response.ok || !(await response.json()).googleSignIn) return false
       const discovery = await fetch('https://accounts.google.com/.well-known/openid-configuration', { signal: AbortSignal.timeout(8000), redirect: 'error' })
       return discovery.ok && (await discovery.json()).issuer === 'https://accounts.google.com'
+    })
+  }
+  if (requireMicrosoft) {
+    await check('Microsoft Entra configuration and tenant discovery', async () => {
+      const tenant = process.env.SITEOPS_MICROSOFT_TENANT_ID?.toLowerCase()
+      if (!tenant || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(tenant)) return false
+      const response = await request('/api/siteops?capabilities')
+      if (!response.ok || !(await response.json()).microsoftSignIn) return false
+      const authority = 'https://login.microsoftonline.com/' + tenant + '/v2.0'
+      const discovery = await fetch(authority + '/.well-known/openid-configuration', {
+        signal: AbortSignal.timeout(8000), redirect: 'error',
+      })
+      return discovery.ok && (await discovery.json()).issuer === authority
+    })
+  }
+  if (requireNeonRecovery) {
+    await check('Neon branch and retained history', async () => {
+      const recovery = await readNeonRecovery()
+      return !!recovery && recovery.retentionSeconds > 0
     })
   }
 }

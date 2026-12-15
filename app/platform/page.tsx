@@ -11,6 +11,7 @@ type PlatformData = {
   supportTickets: { id: string; workspace: string; subject: string; message: string; reply: string | null; resolved: string | null }[]
   subscriptions: { plan: string; workspaces: number; trials: number }[]
   tenants: { id: string; name: string; plan: string; trialEnd: number | null; recurringBilling: number; taxRate: number; siteLimit: number | null; employeeLimit: number | null; customerReports: number | null; intelligence: number | null; activeSites: number; activeEmployees: number; fileBytes: number; aiToday: number }[]
+  taxSchedule?: { tenant: string; name: string; period: string; rate: number }[]
   invoices: { id: string; name: string; plan: string; amount: number; period: string; paid: string | null; reference: string | null; tax: number }[]
 }
 
@@ -156,9 +157,15 @@ export default function Platform() {
       <label>{t('Workspace')}<select name="tenant" required defaultValue=""><option value="">{t('Choose workspace')}</option>
         {data.tenants.map(tenant => <option key={tenant.id} value={tenant.id}>{tenant.name} · {tenant.taxRate / 100}%</option>)}</select></label>
       <label>{t('Tax rate (%)')}<input name="rate" type="number" min={0} max={999.99} step={0.01} required /></label>
+      <label>{t('Tax effective month')}<input name="effectivePeriod" type="month" /></label>
+      <p>{t('Leave the month blank to set the default rate.')}</p>
       {code}<button className="button primary" disabled={busy}>{t('Save tax rate')}</button>
     </form></section>
     <section className="panel operator-form"><h2>{t('Issue an invoice')}</h2><form className="form" onSubmit={event => void submit(event, 'invoice')}>{workspace}<label>{t('Billing month')}<input type="month" name="period" required /></label>{code}<button className="button primary" disabled={busy}>{t('Issue invoice')}</button></form></section></div>
+    {!!data.taxSchedule?.length && <section className="panel"><div className="panel-heading"><h2>{t('Scheduled tax rates')}</h2></div>
+      <div className="table-scroll"><table><thead><tr>{['Workspace', 'Tax effective month', 'Tax rate (%)'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
+        <tbody>{data.taxSchedule.map(rule => <tr key={rule.tenant + rule.period}><td>{rule.name}</td><td>{rule.period}</td><td>{numbers.format(rule.rate / 100)}</td></tr>)}</tbody>
+      </table></div></section>}
     <section className="panel"><div className="panel-heading"><h2>{t('Invoice ledger')}</h2></div><div className="table-scroll"><table><thead><tr><th>{t('Workspace')}</th><th>{t('Billing month')}</th><th>{t('Plan')}</th><th>{t('Tax (QAR)')}</th><th>{t('QAR')}</th><th>{t('Payment')}</th></tr></thead><tbody>{data.invoices.map(invoice => <tr key={invoice.id}><td>{invoice.name}</td><td>{invoice.period}</td><td>{t(invoice.plan)}</td><td>{(invoice.tax / 100).toFixed(2)}</td><td>{(invoice.amount / 100).toFixed(2)}</td><td>{invoice.paid ? t('Paid') + ' · ' + invoice.reference : t('Unpaid')}</td></tr>)}</tbody></table></div></section>
     {data.invoices.some(invoice => !invoice.paid) && <section className="panel operator-form"><h2>{t('Record a payment')}</h2><form className="form" onSubmit={event => void submit(event, 'mark-paid')}><label>{t('Invoice')}<select name="id" required defaultValue=""><option value="">{t('Choose an unpaid invoice')}</option>{data.invoices.filter(invoice => !invoice.paid).map(invoice => <option key={invoice.id} value={invoice.id}>{invoice.name} · {invoice.period}</option>)}</select></label><label>{t('External payment reference')}<input name="reference" required maxLength={120} /></label>{code}<button className="button primary" disabled={busy}>{t('Record payment')}</button></form></section>}</>}
   </main>
