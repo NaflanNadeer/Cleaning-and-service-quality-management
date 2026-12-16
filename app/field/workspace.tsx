@@ -5,7 +5,7 @@ import { ArrowLeft, CloudUpload, Download, LockKeyhole, RefreshCw } from 'lucide
 import ChecklistInputs from '../checklist-inputs'
 import { checklistAnswers, checklistFields } from '../../lib/checklists'
 import { createVault, deleteVault, hasVault, saveVault, unlockVault, type FieldVault } from '../../lib/field-vault'
-import { translate, type Locale } from '../../lib/locale'
+import { fieldLanguages, isFieldLocale, translateField, type FieldLocale } from '../../lib/field-locale'
 import { fieldForm, type FieldDownload, type FieldDraft, type FieldTask } from '../../lib/field-work'
 
 const endpoint = '/api/siteops'
@@ -51,18 +51,23 @@ async function encodePhoto(file: File, compress: boolean) {
 }
 
 export default function FieldWorkspace() {
-  const [locale, setLocale] = useState<Locale>('en')
-  const t = (value: string) => translate(locale, value)
-  useEffect(() => { if (localStorage.getItem('siteops-locale') === 'ar') setLocale('ar') }, [])
+  const [locale, setLocale] = useState<FieldLocale>('en')
+  const t = (value: string, values?: Record<string, string>) => translateField(locale, value, values)
+  const formatCount = (count: number) => new Intl.NumberFormat(locale).format(count)
+  useEffect(() => {
+    const savedLocale = localStorage.getItem('siteops-field-locale') ?? localStorage.getItem('siteops-locale')
+    if (isFieldLocale(savedLocale)) setLocale(savedLocale)
+  }, [])
   useEffect(() => {
     document.documentElement.lang = locale
-    document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr'
+    document.documentElement.dir = locale === 'ar' || locale === 'ur' ? 'rtl' : 'ltr'
   }, [locale])
   const [saved, setSaved] = useState<boolean>()
   const [vault, setVault] = useState<FieldVault>()
   const [task, setTask] = useState<FieldTask>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [syncedCount, setSyncedCount] = useState(0)
   const [busy, setBusy] = useState(false)
   const [online, setOnline] = useState(true)
   useEffect(() => {
@@ -148,7 +153,8 @@ export default function FieldWorkspace() {
       if (refreshed.account !== current.data.account) throw new Error('Your employee session changed.')
       setVault(await saveVault({ ...current, data: { ...refreshed, drafts: current.data.drafts } }))
       setTask(undefined)
-      setNotice(sent ? sent + ' completion(s) synced.' : 'Assignments refreshed.')
+      setNotice(sent ? '{count} completion(s) synced.' : 'Assignments refreshed.')
+      setSyncedCount(sent)
     })
   }
   function requestReview(unlocked: FieldVault, draft: FieldDraft) {
@@ -166,12 +172,19 @@ export default function FieldWorkspace() {
   }
   const pending = vault?.data.drafts.filter(draft => !draft.conflict).length ?? 0
   return <main className="main field-main">
-    <div className="page-heading"><div><div className="eyebrow"><i /> SITEOPS FIELD WORK</div><h1>{t('Offline assignments')}</h1><p>{t(online ? 'Connected' : 'Offline')} · {t('On-device storage')}</p></div><button className="button secondary" type="button" onClick={() => {
-      const next = locale === 'ar' ? 'en' : 'ar'
-      localStorage.setItem('siteops-locale', next)
-      setLocale(next)
-    }}>{locale === 'ar' ? 'English' : 'العربية'}</button><a href="/" className="button secondary"><ArrowLeft size={16} /> Workspace</a></div>
-    {notice && <div className="notice" role="status">{t(notice)}</div>}
+    <div className="page-heading">
+      <div><div className="eyebrow"><i /> {t('SITEOPS FIELD WORK')}</div><h1>{t('Offline assignments')}</h1><p>{t(online ? 'Connected' : 'Offline')} · {t('On-device storage')}</p></div>
+      <div className="heading-actions">
+        <label>{t('Language')} <select value={locale} onChange={event => {
+          const next = event.target.value
+          if (!isFieldLocale(next)) return
+          localStorage.setItem('siteops-field-locale', next)
+          setLocale(next)
+        }}>{Object.entries(fieldLanguages).map(([code, name]) => <option key={code} value={code} lang={code}>{name}</option>)}</select></label>
+        <a href="/" className="button secondary"><ArrowLeft size={16} /> {t('Workspace')}</a>
+      </div>
+    </div>
+    {notice && <div className="notice" role="status">{t(notice, { count: formatCount(syncedCount) })}</div>}
     {error && <div className="alert" role="alert">{t(error)}</div>}
     {!vault && <section className="panel operator-form">
       <h2>{t(saved ? 'Unlock assignments' : 'Download assignments')}</h2>
@@ -180,12 +193,12 @@ export default function FieldWorkspace() {
       <button className="button primary" disabled={busy || (!saved && !online)}>{saved ? <LockKeyhole size={16} /> : <Download size={16} />}{t(saved ? 'Unlock' : 'Download and encrypt')}</button></form>}
     </section>}
     {vault && <section className="panel operator-form">
-      <div className="panel-heading"><div><h2>{t('Field assignments')}</h2><p>{pending} pending submission(s)</p></div><div className="heading-actions"><button className="button secondary" disabled={busy} onClick={() => { setVault(undefined); setTask(undefined) }}><LockKeyhole size={16} />{t('Lock')}</button><button className="button primary" disabled={!online || busy} onClick={() => sync(vault)}>{pending ? <CloudUpload size={16} /> : <RefreshCw size={16} />}{t(pending ? 'Sync submissions' : 'Refresh assignments')}</button></div></div>
+      <div className="panel-heading"><div><h2>{t('Field assignments')}</h2><p>{t('{count} pending submission(s)', { count: formatCount(pending) })}</p></div><div className="heading-actions"><button className="button secondary" disabled={busy} onClick={() => { setVault(undefined); setTask(undefined) }}><LockKeyhole size={16} />{t('Lock')}</button><button className="button primary" disabled={!online || busy} onClick={() => sync(vault)}>{pending ? <CloudUpload size={16} /> : <RefreshCw size={16} />}{t(pending ? 'Sync submissions' : 'Refresh assignments')}</button></div></div>
       {Date.now() > vault.data.expires ? <p>{t('Assignment access expired. Connect and refresh to open the current list. Pending submissions can still sync.')}</p>
       : !vault.data.tasks.length ? <p>{t('No assignments in this download.')}</p>
       : <div className="field-tasks">{vault.data.tasks.map(order => {
         const draft = vault.data.drafts.find(item => item.id === order.id && !item.conflict)
-        return <div className="field-task" key={order.id}><div><strong>{order.title}</strong><p>{order.site} · {order.date}</p></div>
+        return <div className="field-task" key={order.id}><div><strong dir="auto">{order.title}</strong><p><bdi>{order.site}</bdi> · {order.date}</p></div>
           {draft ? <div className="heading-actions"><span className="badge amber">{t('Pending sync')}</span><button className="button secondary" disabled={busy} onClick={() => discardDraft(vault, draft)}>{t('Discard')}</button></div> : <button className="button secondary" disabled={busy} onClick={() => { setError(''); setTask(order) }}>{t('Open checklist')}</button>}</div>
       })}</div>}
     </section>}
@@ -194,7 +207,7 @@ export default function FieldWorkspace() {
       <p>{t('These submissions are still encrypted on this browser. If the assignment is listed above, open its current checklist to record a new completion.')}</p>
       <div className="field-tasks">{vault.data.drafts.filter(draft => draft.conflict).map(draft =>
         <div className="field-task" key={draft.operation}>
-          <div><strong>{draft.title ?? 'Work order'}</strong><p>{t(draft.conflict ?? '')}</p></div>
+          <div><strong dir="auto">{draft.title ?? t('Work order')}</strong><p>{t(draft.conflict ?? '')}</p></div>
           <div className="heading-actions">
             {draft.conflict === 'This work order already has a completion.' && <button className="button primary" disabled={busy || !online} onClick={() => requestReview(vault, draft)}>{t('Send for supervisor review')}</button>}
             <button className="button secondary" disabled={busy} onClick={() => discardDraft(vault, draft)}>{t('Discard conflicting submission')}</button>
@@ -202,7 +215,7 @@ export default function FieldWorkspace() {
         </div>
       )}</div>
     </section>}
-    {task && vault && <section className="panel operator-form"><h2>{task.title}</h2><form key={task.id} className="form" onSubmit={event => saveDraft(event, task, vault)}>
+    {task && vault && <section className="panel operator-form"><h2 dir="auto">{task.title}</h2><form key={task.id} className="form" onSubmit={event => saveDraft(event, task, vault)}>
       <ChecklistInputs fields={checklistFields(task.items)} translate={t} />
       <p>{t('Larger JPEG and PNG photos are resized on this device before syncing.')}</p>
       <label>{t('Before photo')}<input name="before" type="file" accept="image/jpeg,image/png" /></label><label>{t('After photo')}<input name="after" type="file" accept="image/jpeg,image/png" /></label>

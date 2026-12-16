@@ -1,6 +1,8 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "{count} pending submission(s)": "العمليات المعلقة: {count}",
+  "{count} completion(s) synced.": "تمت مزامنة {count} من عمليات الإنجاز.",
   "Microsoft sign-in": "تسجيل الدخول باستخدام Microsoft",
   "Continue with Microsoft": "المتابعة باستخدام Microsoft",
   "Link Microsoft account": "ربط حساب Microsoft",

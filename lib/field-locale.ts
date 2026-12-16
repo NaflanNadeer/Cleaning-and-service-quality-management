@@ -1,0 +1,90 @@
+import { translate } from './locale'
+
+export const fieldLanguages = { en: 'English', ar: 'العربية', hi: 'हिन्दी', ur: 'اردو' } as const
+export type FieldLocale = keyof typeof fieldLanguages
+
+export function isFieldLocale(value: string | null): value is FieldLocale {
+  return value !== null && Object.hasOwn(fieldLanguages, value)
+}
+
+const workforce: Record<string, readonly [hindi: string, urdu: string]> = {
+  'Language': ['भाषा', 'زبان'],
+  'SITEOPS FIELD WORK': ['साइटऑप्स फ़ील्ड कार्य', 'سائٹ آپس فیلڈ ورک'],
+  'Workspace': ['कार्यस्थल', 'ورک اسپیس'],
+  'Offline assignments': ['ऑफ़लाइन कार्य', 'آف لائن تفویض کردہ کام'],
+  'Connected': ['इंटरनेट से जुड़े हैं', 'انٹرنیٹ سے منسلک'],
+  'Offline': ['ऑफ़लाइन', 'آف لائن'],
+  'On-device storage': ['इस डिवाइस पर संग्रहीत', 'اس ڈیوائس پر محفوظ'],
+  'Unlock assignments': ['कार्य अनलॉक करें', 'کام ان لاک کریں'],
+  'Download assignments': ['कार्य डाउनलोड करें', 'کام ڈاؤن لوڈ کریں'],
+  'Enter the passphrase you set on this browser.': ['इस ब्राउज़र में सेट किया गया पासफ़्रेज़ दर्ज करें।', 'اس براؤزر میں مقرر کیا ہوا پاس فریز درج کریں۔'],
+  'Sign in as an employee and choose a separate passphrase. Assignments can be used offline for 48 hours.': ['कर्मचारी के रूप में साइन इन करें और अलग पासफ़्रेज़ चुनें। डाउनलोड किए गए कार्य 48 घंटे तक ऑफ़लाइन उपलब्ध हैं।', 'ملازم کے طور پر سائن ان کریں اور الگ پاس فریز منتخب کریں۔ ڈاؤن لوڈ کیے گئے کام 48 گھنٹے تک آف لائن دستیاب ہیں۔'],
+  'Offline passphrase': ['ऑफ़लाइन पासफ़्रेज़', 'آف لائن پاس فریز'],
+  'Unlock': ['अनलॉक करें', 'ان لاک کریں'],
+  'Download and encrypt': ['डाउनलोड और एन्क्रिप्ट करें', 'ڈاؤن لوڈ اور خفیہ کریں'],
+  'Field assignments': ['फ़ील्ड कार्य', 'فیلڈ کے کام'],
+  '{count} pending submission(s)': ['{count} सबमिशन लंबित', '{count} اندراج زیر التوا'],
+  'Lock': ['लॉक करें', 'لاک کریں'],
+  'Sync submissions': ['सबमिशन सिंक करें', 'اندراجات سنک کریں'],
+  'Refresh assignments': ['कार्य रीफ़्रेश करें', 'کام کی فہرست تازہ کریں'],
+  'Assignment access expired. Connect and refresh to open the current list. Pending submissions can still sync.': ['कार्य देखने की अवधि समाप्त हो गई। मौजूदा सूची खोलने के लिए इंटरनेट से जुड़ें और रीफ़्रेश करें। लंबित सबमिशन अब भी सिंक किए जा सकते हैं।', 'کام تک رسائی کی مدت ختم ہو گئی۔ موجودہ فہرست کھولنے کے لیے انٹرنیٹ سے جڑیں اور فہرست تازہ کریں۔ زیر التوا اندراجات اب بھی سنک ہو سکتے ہیں۔'],
+  'No assignments in this download.': ['इस डाउनलोड में कोई कार्य नहीं है।', 'اس ڈاؤن لوڈ میں کوئی کام نہیں ہے۔'],
+  'Pending sync': ['सिंक लंबित', 'سنک ہونا باقی ہے'],
+  'Discard': ['हटाएँ', 'حذف کریں'],
+  'Open checklist': ['जाँच-सूची खोलें', 'چیک لسٹ کھولیں'],
+  'Submissions needing review': ['समीक्षा के लिए सबमिशन', 'جائزے کے منتظر اندراجات'],
+  'These submissions are still encrypted on this browser. If the assignment is listed above, open its current checklist to record a new completion.': ['ये सबमिशन इस ब्राउज़र में अब भी एन्क्रिप्टेड हैं। अगर कार्य ऊपर दिख रहा है, तो नया समापन दर्ज करने के लिए उसकी मौजूदा जाँच-सूची खोलें।', 'یہ اندراجات اس براؤزر میں اب بھی خفیہ ہیں۔ اگر کام اوپر موجود ہے تو نئی تکمیل درج کرنے کے لیے اس کی موجودہ چیک لسٹ کھولیں۔'],
+  'Work order': ['कार्य आदेश', 'ورک آرڈر'],
+  'Send for supervisor review': ['पर्यवेक्षक की समीक्षा के लिए भेजें', 'نگران کے جائزے کے لیے بھیجیں'],
+  'Discard conflicting submission': ['टकराव वाला सबमिशन हटाएँ', 'متصادم اندراج حذف کریں'],
+  'Larger JPEG and PNG photos are resized on this device before syncing.': ['बड़ी JPEG और PNG फ़ोटो का आकार सिंक से पहले इसी डिवाइस पर घटाया जाता है।', 'بڑی JPEG اور PNG تصاویر کا سائز سنک سے پہلے اسی ڈیوائس پر کم کیا جاتا ہے۔'],
+  'Before photo': ['काम से पहले की फ़ोटो', 'کام سے پہلے کی تصویر'],
+  'After photo': ['काम के बाद की फ़ोटो', 'کام کے بعد کی تصویر'],
+  'Save completion': ['समापन सहेजें', 'تکمیل محفوظ کریں'],
+  'Remove field download': ['फ़ील्ड डाउनलोड हटाएँ', 'فیلڈ ڈاؤن لوڈ حذف کریں'],
+  'Remove the encrypted assignments and any unsynced work from this browser?': ['इस ब्राउज़र से एन्क्रिप्टेड कार्य और सिंक न किया गया काम हटाएँ?', 'اس براؤزر سے خفیہ کام اور سنک نہ ہونے والا کام حذف کر دیں؟'],
+  'Discard this unsynced completion?': ['यह असिंक किया गया समापन हटाएँ?', 'یہ غیر سنک شدہ تکمیل حذف کر دیں؟'],
+  'Choose an option': ['विकल्प चुनें', 'ایک اختیار منتخب کریں'],
+  'Yes': ['हाँ', 'ہاں'],
+  'No': ['नहीं', 'نہیں'],
+  'Upload before photo first': ['पहले काम से पहले की फ़ोटो अपलोड करें', 'پہلے کام سے پہلے کی تصویر اپ لوڈ کریں'],
+  'Upload after photo first': ['पहले काम के बाद की फ़ोटो अपलोड करें', 'پہلے کام کے بعد کی تصویر اپ لوڈ کریں'],
+  'The request did not succeed.': ['अनुरोध पूरा नहीं हुआ।', 'درخواست مکمل نہیں ہوئی۔'],
+  'Choose a JPEG or PNG photo up to 20 MB.': ['20 MB तक की JPEG या PNG फ़ोटो चुनें।', '20 MB تک کی JPEG یا PNG تصویر منتخب کریں۔'],
+  'This device could not open the photo.': ['इस डिवाइस पर फ़ोटो नहीं खुल सकी।', 'یہ ڈیوائس تصویر نہیں کھول سکی۔'],
+  'This device could not resize the photo.': ['यह डिवाइस फ़ोटो का आकार नहीं बदल सका।', 'یہ ڈیوائس تصویر کا سائز تبدیل نہیں کر سکی۔'],
+  'Choose a smaller photo.': ['छोटी फ़ोटो चुनें।', 'چھوٹی تصویر منتخب کریں۔'],
+  'Offline storage is unavailable in this browser.': ['इस ब्राउज़र में ऑफ़लाइन स्टोरेज उपलब्ध नहीं है।', 'اس براؤزر میں آف لائن اسٹوریج دستیاب نہیں ہے۔'],
+  'Offline work is unavailable.': ['ऑफ़लाइन कार्य उपलब्ध नहीं है।', 'آف لائن کام دستیاب نہیں ہے۔'],
+  'Assignments downloaded and encrypted on this browser.': ['कार्य डाउनलोड करके इस ब्राउज़र में एन्क्रिप्ट किए गए हैं।', 'کام ڈاؤن لوڈ ہو گئے اور اس براؤزر میں خفیہ کر دیے گئے ہیں۔'],
+  'Refresh your assignments before recording more work.': ['और काम दर्ज करने से पहले कार्य सूची रीफ़्रेश करें।', 'مزید کام درج کرنے سے پہلے فہرست تازہ کریں۔'],
+  'Sync existing submissions before saving more.': ['और सबमिशन सहेजने से पहले मौजूदा सबमिशन सिंक करें।', 'مزید اندراجات محفوظ کرنے سے پہلے موجودہ اندراجات سنک کریں۔'],
+  'Attach the required before photo.': ['काम से पहले की ज़रूरी फ़ोटो संलग्न करें।', 'کام سے پہلے کی مطلوبہ تصویر منسلک کریں۔'],
+  'Attach the required after photo.': ['काम के बाद की ज़रूरी फ़ोटो संलग्न करें।', 'کام کے بعد کی مطلوبہ تصویر منسلک کریں۔'],
+  'Completion saved on this browser. Sync it when connected.': ['समापन इस ब्राउज़र में सहेजा गया। इंटरनेट मिलने पर सिंक करें।', 'تکمیل اس براؤزر میں محفوظ ہے۔ انٹرنیٹ ملنے پر سنک کریں۔'],
+  'Sign in with the employee account that downloaded these assignments.': ['उसी कर्मचारी खाते से साइन इन करें जिससे ये कार्य डाउनलोड किए गए थे।', 'اسی ملازم اکاؤنٹ سے سائن ان کریں جس سے یہ کام ڈاؤن لوڈ کیے گئے تھے۔'],
+  'Your employee session changed.': ['आपका कर्मचारी सत्र बदल गया है।', 'آپ کا ملازم سیشن بدل گیا ہے۔'],
+  '{count} completion(s) synced.': ['{count} समापन सिंक हो गए।', '{count} تکمیلی اندراجات سنک ہو گئے۔'],
+  'Assignments refreshed.': ['कार्य सूची रीफ़्रेश हो गई।', 'کام کی فہرست تازہ ہو گئی۔'],
+  'Supplemental evidence sent for supervisor review.': ['अतिरिक्त प्रमाण पर्यवेक्षक की समीक्षा के लिए भेजे गए।', 'اضافی ثبوت نگران کے جائزے کے لیے بھیج دیے گئے۔'],
+  'This work order already has a completion.': ['इस कार्य आदेश का समापन पहले ही दर्ज है।', 'اس ورک آرڈر کی تکمیل پہلے سے درج ہے۔'],
+  'Invalid offline submission.': ['ऑफ़लाइन सबमिशन अमान्य है।', 'آف لائن اندراج درست نہیں ہے۔'],
+  'Sign in as the employee who downloaded this work.': ['उसी कर्मचारी के रूप में साइन इन करें जिसने यह कार्य डाउनलोड किया था।', 'اسی ملازم کے طور پر سائن ان کریں جس نے یہ کام ڈاؤن لوڈ کیا تھا۔'],
+  'Invalid checklist responses.': ['जाँच-सूची के उत्तर अमान्य हैं।', 'چیک لسٹ کے جوابات درست نہیں ہیں۔'],
+  'Employee session unavailable.': ['कर्मचारी सत्र उपलब्ध नहीं है।', 'ملازم سیشن دستیاب نہیں ہے۔'],
+  'Submission already used.': ['यह सबमिशन पहले ही इस्तेमाल हो चुका है।', 'یہ اندراج پہلے ہی استعمال ہو چکا ہے۔'],
+  'The assignment checklist changed. Download it again.': ['कार्य की जाँच-सूची बदल गई है। उसे फिर डाउनलोड करें।', 'کام کی چیک لسٹ بدل گئی ہے۔ اسے دوبارہ ڈاؤن لوڈ کریں۔'],
+  'Only completed work can receive supplemental evidence.': ['अतिरिक्त प्रमाण केवल पूरे किए गए काम के लिए भेजे जा सकते हैं।', 'اضافی ثبوت صرف مکمل کام کے لیے بھیجے جا سکتے ہیں۔'],
+  'Work order unavailable.': ['कार्य आदेश उपलब्ध नहीं है।', 'ورک آرڈر دستیاب نہیں ہے۔'],
+  'Use an offline passphrase of 12 to 128 characters.': ['12 से 128 अक्षरों का ऑफ़लाइन पासफ़्रेज़ रखें।', '12 سے 128 حروف کا آف لائن پاس فریز استعمال کریں۔'],
+  'This browser has no field download.': ['इस ब्राउज़र में कोई फ़ील्ड डाउनलोड नहीं है।', 'اس براؤزر میں کوئی فیلڈ ڈاؤن لوڈ نہیں ہے۔'],
+  'The offline passphrase is incorrect.': ['ऑफ़लाइन पासफ़्रेज़ गलत है।', 'آف لائن پاس فریز غلط ہے۔'],
+  'Field downloads are available to employees.': ['फ़ील्ड डाउनलोड कर्मचारियों के लिए उपलब्ध हैं।', 'فیلڈ ڈاؤن لوڈ ملازمین کے لیے دستیاب ہیں۔'],
+  'Sign in first.': ['पहले साइन इन करें।', 'پہلے سائن ان کریں۔'],
+}
+
+export function translateField(locale: FieldLocale, text: string, values: Record<string, string> = {}) {
+  if (locale === 'en' || locale === 'ar') return translate(locale, text, values)
+  const label = Object.hasOwn(workforce, text) ? workforce[text][locale === 'hi' ? 0 : 1] : text
+  return translate('en', label, values)
+}
