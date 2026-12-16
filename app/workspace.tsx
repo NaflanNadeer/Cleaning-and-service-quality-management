@@ -130,15 +130,18 @@ function ContractForecast({ locale, account }: { locale: Locale; account: string
   }, [account])
   const current = result?.account === account ? result : undefined
   const currency = (value: number) => formatCurrency(value / 100, locale)
+  const percent = new Intl.NumberFormat(locale === 'ar' ? 'ar-QA' : 'en-QA', { style: 'percent', maximumFractionDigits: 1 })
   return <section className="panel table-panel">
     <div className="panel-heading"><div><h2>{t('Three-month contract forecast')}</h2>
-      <p>{t('Revenue follows active contract dates. Estimated costs use recorded costs per covered day from up to three completed months.')}</p></div></div>
+      <p>{t('Revenue follows active contract dates. Estimated costs use recorded costs per covered day from up to three completed months.')}</p>
+      <p>{t('The historical range uses the lowest and highest monthly cost rates when two or more months have recorded costs.')}</p></div></div>
     {!current ? <p role="status">{t('Loading report…')}</p> : !current.data ? <p role="alert">{t('Report unavailable.')}</p> :
       !current.data.contracts.length ? <p>{t('No contracts cover the forecast period.')}</p> : <div className="table-scroll"><table>
-        <thead><tr>{['Contract', 'Month', 'Scheduled revenue', 'Estimated costs', 'Estimated contribution', 'Months with cost data'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
+        <thead><tr>{['Contract', 'Month', 'Scheduled revenue', 'Estimated costs', 'Historical cost range', 'Estimated contribution', 'Months with cost data'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
         <tbody>{current.data.contracts.flatMap(contract => contract.periods.filter(period => period.coveredDays > 0).map(period =>
           <tr key={contract.id + period.month}><td>{contract.title}</td><td>{period.month}</td><td>{currency(period.revenue)}</td>
             <td>{period.costs === null ? t('Insufficient cost data') : currency(period.costs)}</td>
+            <td>{period.costRange ? currency(period.costRange.low) + ' – ' + currency(period.costRange.high) : '—'}</td>
             <td>{period.contribution === null ? '—' : currency(period.contribution)}</td><td>{contract.observedMonths}</td></tr>
         ))}</tbody>
       </table></div>}
@@ -146,7 +149,10 @@ function ContractForecast({ locale, account }: { locale: Locale; account: string
       <h3>{t('Forecast checks for completed months')}</h3>
       <p>{t('The estimate uses costs entered before the comparison month. The comparison reflects the contract dates and ledger currently on file.')}</p>
     </div></div>{current.data.validationPeriods.filter(period => period.rows.length > 0).map(period => <div key={period.month} className="table-scroll"><table>
-      <caption>{period.month} · {t('Contracts compared')}: {period.compared}/{period.rows.length} · {t('Mean absolute error')}: {period.meanAbsoluteError === null ? '—' : currency(period.meanAbsoluteError)}</caption>
+      <caption>{period.month} · {t('Contracts compared')}: {period.compared}/{period.rows.length} · {t('Mean absolute error')}: {period.meanAbsoluteError === null ? '—' : currency(period.meanAbsoluteError)}
+        {' · '}{t('Mean signed error')}: {period.meanSignedError == null ? '—' : currency(period.meanSignedError)}
+        {' · '}{t('Weighted absolute error')}: {period.weightedAbsoluteError == null ? '—' : percent.format(period.weightedAbsoluteError)}
+      </caption>
       <thead><tr>{['Contract', 'Estimated costs', 'Recorded costs', 'Estimate minus recorded costs'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
       <tbody>{period.rows.map(row => <tr key={row.id}>
         <td>{row.title}</td><td>{row.estimate === null ? t('Insufficient cost data') : currency(row.estimate)}</td>

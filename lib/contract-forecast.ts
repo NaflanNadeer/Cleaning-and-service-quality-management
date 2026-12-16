@@ -71,14 +71,18 @@ export function forecastContracts(contracts: Entry[], rows: Entry[], today: stri
       return {
         days: observed.reduce((sum, period) => sum + period.observedDays, 0),
         costs: observed.reduce((sum, period) => sum + period.recordedCosts, 0),
-        months: observed.length,
+        monthlyRates: observed.map(period => period.recordedCosts / period.observedDays),
       }
     }
     const basis = costBasis(history)
     const periods = months.map(month => {
       const { days, revenue } = monthly(month, undefined, false)
       const costs = days && basis.days ? Math.round(basis.costs * days / basis.days) : null
-      return { month, coveredDays: days, revenue, costs, contribution: costs === null ? null : revenue - costs }
+      const range = days && basis.monthlyRates.length > 1 ? {
+        low: Math.round(Math.min(...basis.monthlyRates) * days),
+        high: Math.round(Math.max(...basis.monthlyRates) * days),
+      } : null
+      return { month, coveredDays: days, revenue, costs, costRange: range, contribution: costs === null ? null : revenue - costs }
     })
     const title = versions.get(id)?.title ?? family[0].title
     const validation = comparisonPeriods.map(({ month, basisMonths }) => {
@@ -91,16 +95,20 @@ export function forecastContracts(contracts: Entry[], rows: Entry[], today: stri
         recorded: actual.observedDays ? actual.recordedCosts : null,
       }
     })
-    return { forecast: { id, title, observedMonths: basis.months, periods }, validation }
+    return { forecast: { id, title, observedMonths: basis.monthlyRates.length, periods }, validation }
   })
 
   const validationPeriods = comparisonPeriods.map(({ month }, index) => {
     const rows = results.flatMap(result => result.validation[index] ?? [])
-    const errors = rows.flatMap(({ estimate, recorded }) =>
-      estimate === null || recorded === null ? [] : [Math.abs(estimate - recorded)])
+    const pairs = rows.flatMap(({ estimate, recorded }) =>
+      estimate === null || recorded === null ? [] : [{ difference: estimate - recorded, recorded }])
+    const totalError = pairs.reduce((sum, pair) => sum + Math.abs(pair.difference), 0)
+    const totalRecorded = pairs.reduce((sum, pair) => sum + Math.abs(pair.recorded), 0)
     return {
-      month, rows, compared: errors.length,
-      meanAbsoluteError: errors.length ? Math.round(errors.reduce((sum, error) => sum + error, 0) / errors.length) : null,
+      month, rows, compared: pairs.length,
+      meanAbsoluteError: pairs.length ? Math.round(totalError / pairs.length) : null,
+      meanSignedError: pairs.length ? Math.round(pairs.reduce((sum, pair) => sum + pair.difference, 0) / pairs.length) : null,
+      weightedAbsoluteError: totalRecorded ? totalError / totalRecorded : null,
     }
   })
 

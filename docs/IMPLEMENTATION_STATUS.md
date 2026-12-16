@@ -50,7 +50,7 @@ These are rounded engineering estimates of completion within each workstream. Th
 | Additional workforce languages | 0% | Select and implement the additional locales. |
 | External sign-in | 85% estimated | Verify live Google and Microsoft Entra consent, linking, MFA and callbacks. Both providers are available as optional linked sign-in methods. |
 | Direct accounting and Saqrih integrations | 65% | Quotation Studio can send drafts to a versioned SiteOps endpoint. Configure the live producer and Compliance consumer, verify Xero with a real connection, and add accounting connectors. |
-| Forecasting | 75% | Review three months of backtests, comparison coverage and mean absolute cost error against real workspace data, then tune the forecast assumptions. |
+| Forecasting | 82% | Forecasts show observed cost ranges, and backtests report error magnitude and direction. Validate and tune the assumptions against real workspace data. |
 | Profitability accounting | 88% | Verify labour, overhead and supplier invoice allocation and reconciliation against real accounts. Shared overhead supports equal allocation across eligible contracts with audited batch reversal. |
 | Automated billing and payments | 85% | Workspace tax rates can take effect in a scheduled billing month. Verify Stripe onboarding and collection end to end, and connect jurisdiction-specific tax determination. |
 | Automated WhatsApp and web push | Implemented locally | Configure production VAPID keys and a Meta WhatsApp Business number, verify the approved template and test live delivery. |

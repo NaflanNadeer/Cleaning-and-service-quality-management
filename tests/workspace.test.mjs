@@ -1485,6 +1485,7 @@ test('contract forecast prorates active revenue and estimates costs from complet
   const [first, second] = contracts[0].periods
   assert.equal(first.revenue, Math.round(150000 * 15 / daysInFutureMonth))
   assert.equal(first.costs, 15000)
+  assert.equal(first.costRange, null)
   assert.equal(second.coveredDays, 0)
 
   const earlier = new Date(start + 'T00:00:00Z')
@@ -1508,14 +1509,29 @@ test('contract forecast prorates active revenue and estimates costs from complet
   assert.deepEqual(latestCheck, {
     month: historical.validationMonth, rows: historical.validation, compared: 1,
     meanAbsoluteError: Math.abs(historicalDays * 500 - 10000),
+    meanSignedError: historicalDays * 500 - 10000,
+    weightedAbsoluteError: Math.abs(historicalDays * 500 - 10000) / 10000,
   })
   assert.equal(olderCheck.month, olderStart.slice(0, 7))
   assert.equal(olderCheck.compared, 0)
   assert.equal(olderCheck.meanAbsoluteError, null)
+  assert.equal(olderCheck.meanSignedError, null)
+  assert.equal(olderCheck.weightedAbsoluteError, null)
   assert.deepEqual(olderCheck.rows, [{
     id: comparison, title: 'Historical comparison contract', estimate: null, recorded: earlier.getUTCDate() * 500 + 50000,
   }])
   assert.deepEqual(emptyCheck.rows, [])
+
+  const original = (await (await owner.get()).json()).entries.find(row => row.id === contract)
+  await fixture('UPDATE entries SET data=? WHERE id=? RETURNING id', JSON.stringify({ ...original.data, start: olderStart }), contract)
+  const olderDays = earlier.getUTCDate()
+  await create('costs', { title: 'Second forecast month', contract, date: olderStart, amount: String(olderDays * 20), category: 'Labour' })
+  const withRange = await (await owner.get('?contract-report=forecast')).json()
+  const revised = withRange.contracts.find(row => row.id === contract)
+  assert.equal(revised.observedMonths, 2)
+  assert.deepEqual(revised.periods[0].costRange, { low: 15000, high: 30000 })
+  assert.equal(revised.periods[0].costs, Math.round(15 * (historicalDays * 1000 + olderDays * 2000) / (historicalDays + olderDays)))
+  assert.equal(revised.periods[1].costRange, null)
 })
 
 
