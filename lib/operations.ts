@@ -94,7 +94,7 @@ function withinSite(user: Actor, siteId: string | undefined) {
   return false
 }
 export function visible(user: Actor, row: Entry, permission = accountPermissions(user)) {
-  if (['accounting-key', 'compliance-key', 'xero-connection', 'xero-bills', 'xero-bill-exports'].includes(row.kind)) return false
+  if (['accounting-key', 'compliance-key', 'quotation-key', 'xero-connection', 'xero-bills', 'xero-bill-exports'].includes(row.kind)) return false
   if (row.kind === 'custom-roles') return user.role === 'owner'
   if (isManager(user)) return true
   const role = workspaceRole(user)

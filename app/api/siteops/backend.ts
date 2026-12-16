@@ -328,6 +328,7 @@ export async function GET(req: NextRequest) {
           bills: connection ? all.filter(row => row.kind === 'xero-bills' && row.data.connection === connection.id)
           .sort((a, b) => b.data.date.localeCompare(a.data.date)).slice(0, 100) : [] }
       })() : undefined,
+      quotationIntegration: user.role === 'owner' ? all.some(row => row.kind === 'quotation-key' && row.status === 'Active') : undefined,
       complianceIntegration: user.role === 'owner' ? all.some(row => row.kind === 'compliance-key' && row.status === 'Active') : undefined,
       accountingIntegration: user.role === 'owner' ? all.some(row => row.kind === 'accounting-key' && row.status === 'Active') : undefined,
       operationalReports, permissions: customRole ? permissions : undefined,
@@ -721,16 +722,18 @@ export async function POST(req: NextRequest) {
         case 'rotate-accounting-key':
         case 'revoke-accounting-key':
         case 'rotate-compliance-key':
-        case 'revoke-compliance-key': {
+        case 'revoke-compliance-key':
+        case 'rotate-quotation-key':
+        case 'revoke-quotation-key': {
           requireThat(user.role === 'owner' && !user.demo, 'Permission denied.', 403)
-          const kind = action.endsWith('compliance-key') ? 'compliance-key' : 'accounting-key'
+          const kind = action.endsWith('quotation-key') ? 'quotation-key' : action.endsWith('compliance-key') ? 'compliance-key' : 'accounting-key'
           for (const key of entries(user.tenant).filter(row => row.kind === kind && row.status === 'Active')) {
             db.prepare("UPDATE entries SET status='Revoked' WHERE tenant=? AND id=?").run(user.tenant, key.id)
             audit(user.tenant, user.id, 'integration:' + kind + '-revoked', key.id)
           }
           if (action.startsWith('revoke-')) break
           const secret = randomBytes(32).toString('hex')
-          const keyId = add(user.tenant, kind, kind === 'compliance-key' ? 'Compliance integration' : 'Accounting integration', 'Active', { digest: hash(secret) })
+          const keyId = add(user.tenant, kind, kind === 'quotation-key' ? 'Quotation Studio integration' : kind === 'compliance-key' ? 'Compliance integration' : 'Accounting integration', 'Active', { digest: hash(secret) })
           audit(user.tenant, user.id, 'integration:' + kind + '-issued', keyId)
           return { key: user.tenant + '.' + keyId + '.' + secret }
         }

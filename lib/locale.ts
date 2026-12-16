@@ -298,6 +298,8 @@ const arabic: Record<string, string> = {
   "An invoice already exists for this period.": "توجد فاتورة لهذه الفترة بالفعل.",
   "Demo access is disabled.": "الوصول إلى النسخة التجريبية معطّل.",
   "This link is invalid or expired, or the password is outside the 12 to 128 character range.": "الرابط غير صالح أو منتهي الصلاحية، أو أن طول كلمة المرور خارج النطاق من 12 إلى 128 حرفًا.",
+  "Quotation Studio integration": "تكامل استوديو عروض الأسعار",
+  "Use a bearer key to import quotations as draft service contracts.": "استخدم مفتاح وصول لاستيراد عروض الأسعار كمسودات عقود خدمة.",
   "Tax effective month": "شهر بدء سريان الضريبة",
   "Choose a valid tax effective month.": "اختر شهرًا صالحًا لبدء سريان الضريبة.",
   "Leave the month blank to set the default rate.": "اترك الشهر فارغًا لتعيين النسبة الافتراضية.",

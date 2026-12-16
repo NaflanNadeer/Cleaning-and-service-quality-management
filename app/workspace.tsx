@@ -35,6 +35,7 @@ type Snapshot = {
   operationalReports?: OperationalReport[]
   accountingIntegration?: boolean
   complianceIntegration?: boolean
+  quotationIntegration?: boolean
   xeroIntegration?: { connected: boolean; writeDrafts: boolean; exports: { invoice: string; status: string; externalId?: string }[]; bills: Entry[] }
   googleLinked?: boolean
   microsoftLinked?: boolean
@@ -1208,12 +1209,15 @@ export default function Workspace({ demoEnabled }: { demoEnabled: boolean }) {
           </details>)}
         </section>}
         {current === 'settings' && snapshot.xeroIntegration && <XeroSettings key={user.id} state={snapshot.xeroIntegration} locale={locale} busy={busy} run={run} />}
-        {current === 'settings' && user.role === 'owner' && !user.demo && (['accounting', 'compliance'] as const).map(kind => {
-          const enabled = kind === 'accounting' ? snapshot.accountingIntegration : snapshot.complianceIntegration
+        {current === 'settings' && user.role === 'owner' && !user.demo && ([
+          { kind: 'accounting', path: 'accounting', enabled: snapshot.accountingIntegration, title: 'Accounting integration', description: 'Use a bearer key to export financial records by month.' },
+          { kind: 'compliance', path: 'compliance', enabled: snapshot.complianceIntegration, title: 'Compliance integration', description: 'Use a bearer key to export equipment and training due dates.' },
+          { kind: 'quotation', path: 'quotations', enabled: snapshot.quotationIntegration, title: 'Quotation Studio integration', description: 'Use a bearer key to import quotations as draft service contracts.' },
+        ]).map(({ kind, path, enabled, title, description }) => {
           return <section className="panel operator-form" key={kind}>
-            <h2>{t(kind === 'accounting' ? 'Accounting integration' : 'Compliance integration')}</h2>
-            <p>{t(kind === 'accounting' ? 'Use a bearer key to export financial records by month.' : 'Use a bearer key to export equipment and training due dates.')}</p>
-            <code dir="ltr">/api/integrations/v1/{kind}</code>
+            <h2>{t(title)}</h2>
+            <p>{t(description)}</p>
+            <code dir="ltr">/api/integrations/v1/{path}</code>
             <div className="heading-actions">
               <button className="button secondary" disabled={busy} onClick={() => {
                 if (enabled && !window.confirm(t('Rotate this integration key?'))) return

@@ -49,7 +49,7 @@ These are rounded engineering estimates of completion within each workstream. Th
 | Arabic localization and RTL printing | 94% | Review remaining integration and workflow messages and mixed-script samples with native Arabic readers. Platform billing errors and Arabic service PDF dates, counts and percentages are localized. |
 | Additional workforce languages | 0% | Select and implement the additional locales. |
 | External sign-in | 85% estimated | Verify live Google and Microsoft Entra consent, linking, MFA and callbacks. Both providers are available as optional linked sign-in methods. |
-| Direct accounting and Saqrih integrations | 50% | Verify Xero bill synchronization with a real connection, add accounting connectors, and connect the Compliance feed and Quotation Studio to their target products. |
+| Direct accounting and Saqrih integrations | 65% | Quotation Studio can send drafts to a versioned SiteOps endpoint. Configure the live producer and Compliance consumer, verify Xero with a real connection, and add accounting connectors. |
 | Forecasting | 75% | Review three months of backtests, comparison coverage and mean absolute cost error against real workspace data, then tune the forecast assumptions. |
 | Profitability accounting | 88% | Verify labour, overhead and supplier invoice allocation and reconciliation against real accounts. Shared overhead supports equal allocation across eligible contracts with audited batch reversal. |
 | Automated billing and payments | 85% | Workspace tax rates can take effect in a scheduled billing month. Verify Stripe onboarding and collection end to end, and connect jurisdiction-specific tax determination. |

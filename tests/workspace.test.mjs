@@ -1353,6 +1353,30 @@ test('contract receipts are idempotent and integration exports are isolated', as
   assert.ok(!(await (await owner.get()).json()).entries.some(item => item.kind === 'compliance-key'))
   await owner.send({ action: 'revoke-compliance-key' })
   assert.equal((await getCompliance(compliance)).status, 401)
+
+  await finance.send({ action: 'rotate-quotation-key' }, 403)
+  const { key: quotations } = await owner.send({ action: 'rotate-quotation-key' })
+  const { key: otherQuotations } = await second.send({ action: 'rotate-quotation-key' })
+  const quote = { reference: 'QS-42', title: 'Quotation import', site, start: date, end: date, target: '95', amount: '150.50', scope: 'Cleaning' }
+  const importQuote = (token, body = quote) => fetch(base + '/api/integrations/v1/quotations', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  assert.equal((await importQuote(other, quote)).status, 401)
+  assert.equal((await importQuote(otherQuotations)).status, 404)
+  assert.equal((await importQuote(quotations, { ...quote, target: '101' })).status, 400)
+  const imports = await Promise.all([importQuote(quotations), importQuote(quotations)])
+  assert.deepEqual(imports.map(response => response.status).sort(), [200, 201])
+  const [firstImport, retry] = await Promise.all(imports.map(response => response.json()))
+  assert.deepEqual(retry, firstImport)
+  assert.equal((await importQuote(quotations, { ...quote, amount: '151.00' })).status, 409)
+  const workspace = await (await owner.get()).json()
+  const imported = workspace.entries.find(row => row.id === firstImport.contractId)
+  assert.equal(imported.status, 'Draft')
+  assert.equal(imported.data.amount, '150.50')
+  assert.equal(workspace.entries.filter(row => row.title === quote.title).length, 1)
+  assert.ok(!workspace.entries.some(row => row.kind === 'quotation-key'))
+  await owner.send({ action: 'revoke-quotation-key' })
+  assert.equal((await importQuote(quotations)).status, 401)
 })
 
 

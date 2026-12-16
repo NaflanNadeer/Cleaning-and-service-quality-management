@@ -105,6 +105,10 @@ const schema = `
     title TEXT NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL, created TEXT NOT NULL,
     PRIMARY KEY(tenant,id)
   );
+  CREATE TABLE IF NOT EXISTS quotation_imports(
+    tenant TEXT NOT NULL REFERENCES tenants(id), reference TEXT NOT NULL, digest TEXT NOT NULL, contract TEXT,
+    PRIMARY KEY(tenant,reference), FOREIGN KEY(tenant,contract) REFERENCES entries(tenant,id)
+  );
   CREATE INDEX IF NOT EXISTS entries_kind ON entries(tenant,kind,created);
   CREATE TABLE IF NOT EXISTS audit(
     tenant TEXT NOT NULL REFERENCES tenants(id), id INTEGER PRIMARY KEY, actor TEXT NOT NULL,

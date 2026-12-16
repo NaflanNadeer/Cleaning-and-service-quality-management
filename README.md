@@ -78,6 +78,24 @@ Workspace owners can create, rotate, and revoke a read-only accounting bearer ke
 
 Workspace owners can issue a separate read-only compliance key under **Settings**. Send it in the same authorization header to `GET /api/integrations/v1/compliance?through=YYYY-MM-DD`. The feed includes equipment service and current training expiry dates through the requested day, including overdue items. Dates are evaluated in Qatar time, and training records identify staff by workspace ID.
 
+Workspace owners can create a Quotation Studio key in **Settings**. Send it as a bearer token to `POST /api/integrations/v1/quotations` with `Content-Type: application/json`. The request fields are strings.
+
+```json
+{
+  "reference": "QS-42",
+  "title": "Office cleaning",
+  "site": "existing-siteops-location-id",
+  "start": "2027-01-01",
+  "end": "2027-12-31",
+  "target": "95",
+  "amount": "1500.00",
+  "scope": "Daily cleaning and weekly inspection"
+}
+```
+
+Use an active location in the same workspace. `amount` is the monthly value in QAR, and `target` is a whole-number SLA percentage. SiteOps returns `201` with `version` and `contractId` when it creates a draft. An identical retry returns `200` with the original ID. Reusing a reference with different terms returns `409`. Review and activate the draft from **Service contracts**.
+
+
 Platform operators can enable recurring billing for a workspace. The worker or cron issues one invoice per Qatar calendar month after the trial ends. Existing monthly invoices remain authoritative. Collection uses the existing checkout or manual reconciliation workflow.
 
 Owners can authorize Stripe automatic payments in billing settings. Configure Stripe webhooks for `checkout.session.completed`, `checkout.session.expired`, `payment_intent.succeeded`, `payment_intent.payment_failed`, and `payment_intent.canceled`. An owner’s authorization applies to future subscription invoices. A pending Stripe attempt blocks alternative payment for the same invoice until reconciliation. If a request timed out and Stripe has not supplied an intent ID, verify the charge in Stripe before intervention.
