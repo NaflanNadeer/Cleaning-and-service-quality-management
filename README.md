@@ -93,7 +93,7 @@ Workspace owners can create a Quotation Studio key in **Settings**. Send it as a
 }
 ```
 
-Use an active location in the same workspace. `amount` is the monthly value in QAR, and `target` is a whole-number SLA percentage. SiteOps returns `201` with `version` and `contractId` when it creates a draft. An identical retry returns `200` with the original ID. Reusing a reference with different terms returns `409`. Review and activate the draft from **Service contracts**.
+Use an active location in the same workspace. `amount` is the monthly value in QAR, and `target` is a whole-number SLA percentage. SiteOps returns `201` with `version` and `contractId` when it creates a draft. An identical retry returns `200` with the original ID. Reusing a reference with different terms returns `409`. Review and activate the draft from **Service contracts**. The same key can call `GET /api/integrations/v1/quotations` to list active locations in pages of 100. Pass `nextCursor` as `?after=…` to fetch another page. Use `GET /api/integrations/v1/quotations?reference=QS-42` to check the linked contract’s current status after the import.
 
 
 Platform operators can enable recurring billing for a workspace. The worker or cron issues one invoice per Qatar calendar month after the trial ends. Existing monthly invoices remain authoritative. Collection uses the existing checkout or manual reconciliation workflow.

@@ -3,11 +3,14 @@ import { logBackendFailure, mayRunBackend, unavailableBackend } from '../../../.
 
 export const runtime = 'nodejs'
 
-export async function POST(request: NextRequest) {
+async function handle(request: NextRequest, method: 'GET' | 'POST') {
   if (!mayRunBackend()) return unavailableBackend()
   const backend = await import('./backend').catch((error: unknown) => {
     logBackendFailure('initialization', error)
     return undefined
   })
-  return backend ? backend.POST(request) : unavailableBackend()
+  return backend ? backend[method](request) : unavailableBackend()
 }
+
+export const GET = (request: NextRequest) => handle(request, 'GET')
+export const POST = (request: NextRequest) => handle(request, 'POST')

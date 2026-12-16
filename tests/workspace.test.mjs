@@ -1407,6 +1407,15 @@ test('contract receipts are idempotent and integration exports are isolated', as
   await finance.send({ action: 'rotate-quotation-key' }, 403)
   const { key: quotations } = await owner.send({ action: 'rotate-quotation-key' })
   const { key: otherQuotations } = await second.send({ action: 'rotate-quotation-key' })
+  const quoteLookup = (key, query = '') => fetch(base + '/api/integrations/v1/quotations' + query, {
+    headers: { Authorization: 'Bearer ' + key },
+  })
+  assert.equal((await quoteLookup(other)).status, 401)
+  const locations = await (await quoteLookup(quotations)).json()
+  assert.deepEqual(locations.sites.find(row => row.id === site), { id: site, title: 'Accounting site', kind: 'Site', parent: null })
+  assert.equal(locations.nextCursor, null)
+  assert.ok(!(await (await quoteLookup(otherQuotations)).json()).sites.some(row => row.id === site))
+  assert.equal((await quoteLookup(quotations, '?after=bad')).status, 400)
   const quote = { reference: 'QS-42', title: 'Quotation import', site, start: date, end: date, target: '95', amount: '150.50', scope: 'Cleaning' }
   const importQuote = (token, body = quote) => fetch(base + '/api/integrations/v1/quotations', {
     method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -1424,6 +1433,11 @@ test('contract receipts are idempotent and integration exports are isolated', as
   assert.equal(imported.status, 'Draft')
   assert.equal(imported.data.amount, '150.50')
   assert.equal(workspace.entries.filter(row => row.title === quote.title).length, 1)
+  assert.deepEqual(await (await quoteLookup(quotations, '?reference=QS-42')).json(),
+    { version: 1, contractId: imported.id, status: 'Draft' })
+  assert.equal((await quoteLookup(otherQuotations, '?reference=QS-42')).status, 404)
+  await owner.send({ action: 'status', id: imported.id, status: 'Active' })
+  assert.equal((await (await quoteLookup(quotations, '?reference=QS-42')).json()).status, 'Active')
   assert.ok(!workspace.entries.some(row => row.kind === 'quotation-key'))
   await owner.send({ action: 'revoke-quotation-key' })
   assert.equal((await importQuote(quotations)).status, 401)
