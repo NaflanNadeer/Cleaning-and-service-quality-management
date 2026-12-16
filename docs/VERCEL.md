@@ -19,6 +19,8 @@ An app setup screen or a 503 from `/api/siteops` means the request reached SiteO
 
 Run `npm run check:readiness -- --require-postgres` with `SITEOPS_PUBLIC_URL` set to the expected public origin. A 404 from `/api/health` can also occur when the domain serves an older deployment. Compare the commit shown by Vercel with the GitHub commit that includes the health endpoint before changing database settings. When the Vercel system Git commit variable is available, `/api/health` reports it in the `SiteOps-Revision` header, even if the database is unavailable. Set `SITEOPS_EXPECTED_REVISION` to the intended Git SHA or a prefix of at least seven characters to make readiness fail on a mismatch. On a separately hosted backend, set `SITEOPS_RELEASE_SHA` to the full SHA of its build.
 
+For a preview protected by Vercel Authentication, use the exact HTTPS `vercel.app` deployment URL and inject the project's **Protection Bypass for Automation** secret as `SITEOPS_VERCEL_BYPASS_SECRET` into the readiness-check process. The script sends it in the Vercel bypass request header to that preview and stops at redirects. Keep the secret in your environment or CI secret store. The check still expects SiteOps to reject unauthorized cron and unsigned Stripe webhook requests.
+
 Before promotion, run `npm run build` and `npm run check:vercel-bundle` with `SITEOPS_TEST_POSTGRES_URL` pointing to an isolated test database. This check packages only the traced health route files, launches the Vercel runtime path, and verifies a PostgreSQL query in a temporary schema.
 
 ## Existing SQLite data

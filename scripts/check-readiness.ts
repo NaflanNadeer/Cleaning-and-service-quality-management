@@ -38,7 +38,17 @@ async function readiness() {
     process.exitCode = 1
     return
   }
-  const request = (path: string) => fetch(new URL(path, origin), { signal: AbortSignal.timeout(8000), redirect: 'error' })
+  const bypass = process.env.SITEOPS_VERCEL_BYPASS_SECRET
+  if (bypass && (origin.protocol !== 'https:' || !origin.hostname.endsWith('.vercel.app') || origin.port)) {
+    console.error('Set SITEOPS_PUBLIC_URL to the protected HTTPS vercel.app deployment when using the bypass secret.')
+    process.exitCode = 1
+    return
+  }
+  const request = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers)
+    if (bypass) headers.set('x-vercel-protection-bypass', bypass)
+    return fetch(new URL(path, origin), { ...init, headers, signal: AbortSignal.timeout(8000), redirect: 'manual' })
+  }
   await Promise.all([
     check('Application route', async () => {
       const response = await request('/')
@@ -46,6 +56,14 @@ async function readiness() {
     }),
     check('Database readiness', async () => {
       const response = await request('/api/health')
+      const location = response.headers.get('location')
+      if (response.status >= 300 && response.status < 400 && location) {
+        const redirect = new URL(location, origin)
+        if (redirect.origin === 'https://vercel.com' && redirect.pathname === '/sso-api') {
+          console.error('Vercel Deployment Protection blocked this check. Configure a valid protection bypass secret for this deployment.')
+          return false
+        }
+      }
       const revision = response.headers.get('siteops-revision')
       if (revision && /^[a-f0-9]{40}$/.test(revision)) console.log('Deployment revision ' + revision)
       const revisionMatches = expectedRevision === undefined || !!revision && /^[a-f0-9]{40}$/.test(revision) && revision.startsWith(expectedRevision)
@@ -71,7 +89,7 @@ async function readiness() {
     }),
     check('Cron authentication', async () => (await request('/api/cron')).status === 401),
     check('Stripe webhook authentication', async () => {
-      const response = await fetch(new URL('/api/payment-webhook', origin), { method: 'POST', body: '{}', signal: AbortSignal.timeout(8000), redirect: 'error' })
+      const response = await request('/api/payment-webhook', { method: 'POST', body: '{}' })
       return response.status === 400
     }),
   ])
