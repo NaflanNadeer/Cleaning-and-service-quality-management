@@ -1,0 +1,64 @@
+name: SiteOps release checks
+
+on:
+  pull_request:
+  push:
+    branches: [main, preview/siteops-completion]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: siteops_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - name: Install application dependencies
+        run: npm ci
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Install Chromium for browser tests
+        run: |
+          npx --no-install playwright install --with-deps chromium
+          printf 'CHROMIUM_PATH=%s\n' "$(node -p "require('playwright').chromium.executablePath()")" >> "$GITHUB_ENV"
+
+      - name: Type check and build
+        run: |
+          npm run typecheck
+          npm run build
+
+      - name: Run SQLite integration and browser tests
+        run: npm test
+
+      - name: Run PostgreSQL integration, bundle, and load checks
+        env:
+          SITEOPS_TEST_POSTGRES_URL: postgresql://postgres:siteops_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+        run: |
+          npm test
+          npm run check:vercel-bundle
+          npm run test:load
