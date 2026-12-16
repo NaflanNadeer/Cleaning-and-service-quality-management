@@ -139,3 +139,6 @@ Approved safety documents can be revised without interrupting access to the curr
 
 
 Under **Purchase orders**, add one line per stock item. Record each shipment against the quantities actually delivered. Finance officers and workspace managers can match a supplier invoice from the order once stock has been received. SiteOps validates quantities against unbilled receipts and verifies the total using the ordered prices. **Record payment** reconciles an external payment reference.
+
+
+Platform operators can set a billing jurisdiction for a workspace by effective month and maintain jurisdiction rates in **Platform administration**. Enter the tax rate confirmed for your billing setup. SiteOps uses the workspace's scheduled or default override first, then the assigned jurisdiction rate for the invoice month. A configured jurisdiction needs an applicable rate, including an explicit zero for zero-rated billing. Issued invoices preserve the applied rate and jurisdiction. Clearing a workspace override makes the jurisdiction policy eligible again.

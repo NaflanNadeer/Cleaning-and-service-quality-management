@@ -388,6 +388,30 @@ test('one-time invitations, authenticator, and platform access', async () => {
   await owner.send({ action: 'publish-report' }, 403)
   await owner.send({ action: 'insight', mode: 'supplies' })
 
+  const taxAction = async (payload, status = 200) => {
+    await fixture('UPDATE second_factors SET last_step=0 WHERE account=? RETURNING account', operator.id)
+    const response = await owner.platform({ tenant: operator.tenant, ...payload, code: authenticatorCode(secret) })
+    assert.equal(response.status, status)
+  }
+  const assignment = { action: 'billing-jurisdiction-assignment', jurisdiction: 'zz-site', effectivePeriod: '2027-01' }
+  const rate = { action: 'billing-jurisdiction-rate', jurisdiction: 'ZZ-SITE', effectivePeriod: '2027-01', rate: '7.25' }
+  await taxAction(assignment)
+  await taxAction({ action: 'invoice', period: '2027-01' }, 409)
+  await taxAction(rate)
+  await taxAction({ ...rate, effectivePeriod: '2027-02', rate: '0' })
+  await taxAction({ action: 'invoice', period: '2027-01' })
+  await taxAction({ action: 'invoice', period: '2027-02' })
+  await taxAction({ ...rate, rate: '10' })
+  await taxAction({ action: 'billing-tax', rate: '5' })
+  await taxAction({ action: 'invoice', period: '2027-03' })
+  await taxAction({ action: 'clear-billing-tax' })
+  await taxAction({ ...assignment, jurisdiction: '', effectivePeriod: '2027-04' })
+  await taxAction({ action: 'invoice', period: '2027-04' })
+  const taxLedger = (await (await owner.platform()).json()).invoices.filter(row => row.name === 'Survey workspace')
+  assert.deepEqual(taxLedger.sort((a, b) => a.period.localeCompare(b.period)).map(row => [row.period, Number(row.tax), row.jurisdiction]), [
+    ['2027-01', 2530, 'ZZ-SITE'], ['2027-02', 0, 'ZZ-SITE'], ['2027-03', 1745, null], ['2027-04', 0, null],
+  ])
+
 })
 
 test('typed checklists, independent weighted reinspection, schedule closures and stock transfer', async () => {

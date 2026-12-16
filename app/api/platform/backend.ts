@@ -5,7 +5,7 @@ import { qatarDate } from '../../../lib/catalog'
 import { PostgresDatabase } from '../../../lib/postgres'
 import { actor } from '../../../lib/auth'
 import { audit, db, transaction } from '../../../lib/db'
-import { issueMonthlyInvoice, plans, type Plan } from '../../../lib/subscriptions'
+import { BillingTaxRateMissing, issueMonthlyInvoice, plans, type Plan } from '../../../lib/subscriptions'
 import { Rejected, requireThat } from '../../../lib/operations'
 import { useSecondFactor } from '../../../lib/totp'
 
@@ -68,13 +68,26 @@ export async function GET(request: NextRequest) {
           LEFT JOIN subscription_entitlements e ON e.tenant=t.id LEFT JOIN operational_usage u ON u.tenant=t.id
           LEFT JOIN storage f ON f.tenant=t.id LEFT JOIN ai_usage a ON a.tenant=t.id AND a.day=?
         ORDER BY t.name,t.id`).all(today),
+      jurisdictionRates: db.prepare(`SELECT jurisdiction,effective_period AS period,rate_basis_points AS rate
+        FROM billing_jurisdiction_rates ORDER BY effective_period DESC,jurisdiction LIMIT 500`).all(),
+      jurisdictionAssignments: db.prepare(`SELECT a.tenant,t.name,a.jurisdiction,a.effective_period AS period
+        FROM billing_jurisdiction_assignments a JOIN tenants t ON t.id=a.tenant ORDER BY a.effective_period DESC,t.name LIMIT 500`).all(),
       taxSchedule: db.prepare(`SELECT s.tenant,t.name,s.effective_period AS period,s.rate_basis_points AS rate
         FROM billing_tax_schedule s JOIN tenants t ON t.id=s.tenant ORDER BY period DESC,t.name LIMIT 500`).all(),
-      invoices: db.prepare(`SELECT i.id,t.name,i.plan,i.amount_minor AS amount,i.period,i.paid,i.reference,COALESCE(x.tax_minor,0) AS tax
-        FROM invoices i JOIN tenants t ON t.id=i.tenant LEFT JOIN invoice_tax x ON x.invoice=i.id ORDER BY i.issued DESC LIMIT 500`).all(),
+      invoices: db.prepare(`SELECT i.id,t.name,i.plan,i.amount_minor AS amount,i.period,i.paid,i.reference,COALESCE(x.tax_minor,0) AS tax,j.jurisdiction
+        FROM invoices i JOIN tenants t ON t.id=i.tenant LEFT JOIN invoice_tax x ON x.invoice=i.id
+        LEFT JOIN invoice_tax_jurisdiction j ON j.invoice=i.id ORDER BY i.issued DESC LIMIT 500`).all(),
     })
   } catch (error) { return failed(error) }
 }
+function taxJurisdiction(body: Record<string, unknown>) {
+  const jurisdiction = typeof body.jurisdiction === 'string' ? body.jurisdiction.trim().toUpperCase() : undefined
+  requireThat(jurisdiction !== undefined && (jurisdiction === '' || /^[A-Z]{2}(?:-[A-Z0-9]{1,8})?$/.test(jurisdiction)), 'Enter a valid billing jurisdiction code.')
+  const period = body.effectivePeriod
+  requireThat(typeof period === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(period), 'Choose a valid tax effective month.')
+  return { jurisdiction, period }
+}
+
 export async function POST(request: NextRequest) {
   try {
     const origin = request.headers.get('origin')
@@ -136,7 +149,22 @@ export async function POST(request: NextRequest) {
         audit(String(ticket.tenant), user.id, 'support:resolved', body.id)
         return
       }
+      if (body.action === 'billing-jurisdiction-rate') {
+        const { jurisdiction, period } = taxJurisdiction(body)
+        requireThat(jurisdiction && typeof body.rate === 'string' && /^\d{1,3}(\.\d{1,2})?$/.test(body.rate), 'Enter a tax rate with up to two decimal places.')
+        db.prepare(`INSERT INTO billing_jurisdiction_rates VALUES(?,?,?) ON CONFLICT(jurisdiction,effective_period)
+          DO UPDATE SET rate_basis_points=excluded.rate_basis_points`).run(jurisdiction, period, minorUnits(body.rate))
+        audit(user.tenant, user.id, 'invoice:jurisdiction-rate-saved', jurisdiction + ':' + period)
+        return
+      }
       requireThat(typeof body.tenant === 'string' && db.prepare('SELECT 1 FROM tenants WHERE id=? AND demo=0').get(body.tenant), 'Workspace unavailable.', 404)
+      if (body.action === 'billing-jurisdiction-assignment') {
+        const { jurisdiction, period } = taxJurisdiction(body)
+        db.prepare(`INSERT INTO billing_jurisdiction_assignments VALUES(?,?,?) ON CONFLICT(tenant,effective_period)
+          DO UPDATE SET jurisdiction=excluded.jurisdiction`).run(body.tenant, period, jurisdiction)
+        audit(body.tenant, user.id, 'invoice:jurisdiction-assigned', (jurisdiction || 'none') + ':' + period)
+        return
+      }
       if (body.action === 'set-entitlements') {
         const limit = (value: unknown) => {
           if (value === '') return null
@@ -154,12 +182,22 @@ export async function POST(request: NextRequest) {
         audit(body.tenant, user.id, 'plan:entitlements-updated', body.tenant)
         return
       }
-      if (body.action === 'billing-tax') {
+      if (body.action === 'billing-tax' || body.action === 'clear-billing-tax') {
+        const period = body.effectivePeriod
+        const scheduled = period !== undefined && period !== ''
+        if (scheduled) requireThat(typeof period === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(period), 'Choose a valid tax effective month.')
+        if (body.action === 'clear-billing-tax') {
+          if (typeof period === 'string' && scheduled) {
+            db.prepare('DELETE FROM billing_tax_schedule WHERE tenant=? AND effective_period=?').run(body.tenant, period)
+          } else {
+            db.prepare('DELETE FROM billing_tax_rules WHERE tenant=?').run(body.tenant)
+          }
+          audit(body.tenant, user.id, 'invoice:tax-rate-cleared', body.tenant + (scheduled ? ':' + period : ''))
+          return
+        }
         requireThat(typeof body.rate === 'string' && /^\d{1,3}(\.\d{1,2})?$/.test(body.rate), 'Enter a tax rate with up to two decimal places.')
         const rate = minorUnits(body.rate)
-        const period = body.effectivePeriod
-        if (period !== undefined && period !== '') {
-          requireThat(typeof period === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(period), 'Choose a valid tax effective month.')
+        if (typeof period === 'string' && scheduled) {
           db.prepare(`INSERT INTO billing_tax_schedule VALUES(?,?,?) ON CONFLICT(tenant,effective_period)
             DO UPDATE SET rate_basis_points=excluded.rate_basis_points`).run(body.tenant, period, rate)
           audit(body.tenant, user.id, 'invoice:tax-rate-scheduled', body.tenant + ':' + period)
@@ -186,7 +224,12 @@ export async function POST(request: NextRequest) {
       requireThat(body.action === 'invoice' && typeof body.period === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(body.period), 'Choose a valid billing month.')
       const subscription = db.prepare('SELECT plan,trial_end FROM subscriptions WHERE tenant=?').get(body.tenant) as { plan: Plan; trial_end: number | null } | undefined
       requireThat(!subscription?.trial_end || subscription.trial_end <= Date.now(), 'This workspace is currently on a trial.')
-      requireThat(issueMonthlyInvoice(body.tenant, body.period, subscription?.plan ?? 'Starter', user.id), 'An invoice already exists for this period.', 409)
+      try {
+        requireThat(issueMonthlyInvoice(body.tenant, body.period, subscription?.plan ?? 'Starter', user.id), 'An invoice already exists for this period.', 409)
+      } catch (error) {
+        if (error instanceof BillingTaxRateMissing) throw new Rejected(error.message, 409)
+        throw error
+      }
     })
     return json({ ok: true })
   } catch (error) { return failed(error) }

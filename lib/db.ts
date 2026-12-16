@@ -73,6 +73,17 @@ const schema = `
     tenant TEXT NOT NULL REFERENCES tenants(id), effective_period TEXT NOT NULL,
     rate_basis_points INTEGER NOT NULL CHECK(rate_basis_points>=0), PRIMARY KEY(tenant,effective_period)
   );
+  CREATE TABLE IF NOT EXISTS billing_jurisdiction_rates(
+    jurisdiction TEXT NOT NULL, effective_period TEXT NOT NULL,
+    rate_basis_points INTEGER NOT NULL CHECK(rate_basis_points>=0), PRIMARY KEY(jurisdiction,effective_period)
+  );
+  CREATE TABLE IF NOT EXISTS billing_jurisdiction_assignments(
+    tenant TEXT NOT NULL REFERENCES tenants(id), effective_period TEXT NOT NULL, jurisdiction TEXT NOT NULL,
+    PRIMARY KEY(tenant,effective_period)
+  );
+  CREATE TABLE IF NOT EXISTS invoice_tax_jurisdiction(
+    invoice TEXT PRIMARY KEY REFERENCES invoices(id), jurisdiction TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS invoice_tax(
     invoice TEXT PRIMARY KEY REFERENCES invoices(id), net_minor INTEGER NOT NULL,
     tax_minor INTEGER NOT NULL, rate_basis_points INTEGER NOT NULL

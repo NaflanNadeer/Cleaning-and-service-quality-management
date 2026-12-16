@@ -4,7 +4,7 @@ import { databaseUrl } from '../lib/hosting'
 
 const tables = [
   'tenants', 'accounts', 'subscriptions', 'workspace_links', 'second_factors', 'google_identities', 'microsoft_identities', 'platform_operators', 'platform_announcement', 'support_tickets', 'scheduled_job_status',
-  'invoices', 'subscription_entitlements', 'billing_tax_rules', 'billing_tax_schedule', 'invoice_tax', 'recurring_billing', 'automatic_payment_settings', 'automatic_payment_attempts', 'checkout_attempts', 'entries', 'quotation_imports', 'audit', 'notification_settings', 'notifications',
+  'invoices', 'subscription_entitlements', 'billing_tax_rules', 'billing_tax_schedule', 'billing_jurisdiction_rates', 'billing_jurisdiction_assignments', 'invoice_tax', 'invoice_tax_jurisdiction', 'recurring_billing', 'automatic_payment_settings', 'automatic_payment_attempts', 'checkout_attempts', 'entries', 'quotation_imports', 'audit', 'notification_settings', 'notifications',
   'notification_delivery', 'field_submissions', 'occurrences', 'ai_usage', 'files',
 ]
 
