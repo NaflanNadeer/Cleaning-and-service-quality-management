@@ -56,7 +56,7 @@ These are rounded engineering estimates of completion within each workstream. Th
 | Automated WhatsApp and web push | Implemented locally | Configure production VAPID keys and a Meta WhatsApp Business number, verify the approved template and test live delivery. |
 | Platform admin tools | 97% | Verify managed Neon recovery settings live and run an isolated restore drill. A platform operator can check the configured branch and retention through the Neon API. Workspace support, MFA-protected announcements, job and SQLite backup outcomes, and owner exports are available. Subscription distribution and per-workspace usage are visible to platform operators. |
 | AI assistants | 94% estimated | Verify live translation, contract-scope drafting, and report summaries with the configured provider. Operations questions use scoped analyses. Provider drafts require a configured OpenAI key and explicitly submitted text or aggregate counts. |
-| Production readiness | 40% | Verify production Neon and Vercel, run load and recovery drills, and complete security review and commercial rollout. |
+| Production readiness | 45% | The isolated Vercel health bundle passes against PostgreSQL. Verify the live deployment revision and Neon connection, run load and recovery drills, and complete security review and commercial rollout. |
 
 Live provider verification in this environment has no configured provider secrets. Production rollout requires live provider verification.
 

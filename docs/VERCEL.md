@@ -17,6 +17,10 @@ Open the latest production deployment using **Visit** from its Vercel deployment
 
 An app setup screen or a 503 from `/api/siteops` means the request reached SiteOps. Check the production database variables and runtime logs there. The runtime log entry `SiteOps backend failure` identifies the failure stage, selected variable name, and sanitized error code.
 
+Run `npm run check:readiness -- --require-postgres` with `SITEOPS_PUBLIC_URL` set to the expected public origin. A 404 from `/api/health` can also occur when the domain serves an older deployment. Compare the commit shown by Vercel with the GitHub commit that includes the health endpoint before changing database settings.
+
+Before promotion, run `npm run build` and `npm run check:vercel-bundle` with `SITEOPS_TEST_POSTGRES_URL` pointing to an isolated test database. This check packages only the traced health route files, launches the Vercel runtime path, and verifies a PostgreSQL query in a temporary schema.
+
 ## Existing SQLite data
 
 Neon starts with an empty database. If you have an existing SiteOps workspace on SQLite, stop writes, take a backup, and run the migration against a new empty Neon database before allowing Vercel traffic:

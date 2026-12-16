@@ -40,9 +40,24 @@ async function readiness() {
     }),
     check('Database readiness', async () => {
       const response = await request('/api/health')
-      if (!response.ok) return false
+      if (response.status === 404) {
+        console.error('The target returned HTTP 404 for /api/health. Verify the deployment revision and domain assignment.')
+        return false
+      }
+      if (response.status === 503) {
+        console.error('The target returned HTTP 503 for /api/health. Check the database environment and backend logs.')
+        return false
+      }
+      if (!response.ok) {
+        console.error('The target returned HTTP ' + response.status + ' for /api/health.')
+        return false
+      }
       const readiness = await response.json()
-      return readiness.status === 'ready' && (!requirePostgres || readiness.storage === 'postgresql')
+      if (readiness.status === 'ready' && requirePostgres && readiness.storage !== 'postgresql') {
+        console.error('The target did not report PostgreSQL storage.')
+        return false
+      }
+      return readiness.status === 'ready'
     }),
     check('Cron authentication', async () => (await request('/api/cron')).status === 401),
     check('Stripe webhook authentication', async () => {
