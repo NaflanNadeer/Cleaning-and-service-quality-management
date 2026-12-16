@@ -604,6 +604,12 @@ test('employee can reopen an encrypted field download offline and sync private p
     await language.selectOption('ne')
     await page.getByRole('heading', { name: 'अफलाइन कामहरू', exact: true }).waitFor()
     assert.equal(await page.locator('html').getAttribute('lang'), 'ne')
+    for (const [locale, heading] of [['ta', 'இணைப்பில்லாப் பணிகள்'], ['si', 'නොබැඳි පැවරුම්'], ['ml', 'ഓഫ്‌ലൈൻ ജോലികൾ']]) {
+      await language.selectOption(locale)
+      await page.getByRole('heading', { name: heading, exact: true }).waitFor()
+      assert.equal(await page.locator('html').getAttribute('lang'), locale)
+      assert.equal(await page.locator('html').getAttribute('dir'), 'ltr')
+    }
     await language.selectOption('en')
 
     await page.getByLabel('Offline passphrase').fill(password)
