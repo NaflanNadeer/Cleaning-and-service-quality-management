@@ -10,12 +10,21 @@ const root = process.cwd()
 const smoke = `
   const assert = require('node:assert/strict')
   const { GET } = require('./.next/server/app/api/health/route.js').routeModule.userland
-  GET().then(async response => {
+  async function verify() {
+    const databaseUrl = process.env.DATABASE_URL
+    delete process.env.DATABASE_URL
+    const unavailable = await GET()
+    assert.equal(unavailable.status, 503)
+    assert.equal(unavailable.headers.get('siteops-revision'), 'a'.repeat(40))
+    process.env.DATABASE_URL = databaseUrl
+    const response = await GET()
     assert.equal(response.status, 200)
+    assert.equal(response.headers.get('siteops-revision'), 'a'.repeat(40))
     assert.deepEqual(await response.json(), { status: 'ready', storage: 'postgresql' })
     console.log('Isolated Vercel health bundle reached PostgreSQL.')
     process.exit(0)
-  }).catch(error => {
+  }
+  verify().catch(error => {
     console.error(error.message)
     process.exit(1)
   })
@@ -49,7 +58,7 @@ async function checkBundle(databaseUrl) {
     await writeFile(check, smoke)
     const result = spawnSync(process.execPath, [check], {
       cwd: directory,
-      env: { ...env, DATABASE_URL: url.href, VERCEL: '1', NODE_ENV: 'production' },
+      env: { ...env, DATABASE_URL: url.href, VERCEL: '1', VERCEL_GIT_COMMIT_SHA: 'a'.repeat(40), NODE_ENV: 'production' },
       stdio: 'inherit',
       timeout: 30_000,
     })

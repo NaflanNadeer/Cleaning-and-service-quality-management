@@ -4,6 +4,7 @@ const site = process.env.SITEOPS_PUBLIC_URL
 const includeProviders = process.argv.includes('--providers')
 const requireNeonRecovery = process.argv.includes('--require-neon-recovery')
 const requireMicrosoft = process.argv.includes('--require-microsoft')
+const expectedRevision = process.env.SITEOPS_EXPECTED_REVISION?.toLowerCase()
 const requirePostgres = process.argv.includes('--require-postgres')
 
 async function check(label: string, verify: () => Promise<boolean>) {
@@ -25,6 +26,11 @@ async function readiness() {
     process.exitCode = 1
     return
   }
+  if (expectedRevision !== undefined && !/^[a-f0-9]{7,40}$/.test(expectedRevision)) {
+    console.error('SITEOPS_EXPECTED_REVISION must contain 7 to 40 hexadecimal Git commit characters.')
+    process.exitCode = 1
+    return
+  }
   const origin = new URL(site)
   const local = ['localhost', '127.0.0.1'].includes(origin.hostname)
   if ((!local && origin.protocol !== 'https:') || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) {
@@ -40,6 +46,10 @@ async function readiness() {
     }),
     check('Database readiness', async () => {
       const response = await request('/api/health')
+      const revision = response.headers.get('siteops-revision')
+      if (revision && /^[a-f0-9]{40}$/.test(revision)) console.log('Deployment revision ' + revision)
+      const revisionMatches = expectedRevision === undefined || !!revision && /^[a-f0-9]{40}$/.test(revision) && revision.startsWith(expectedRevision)
+      if (!revisionMatches) console.error('The target did not report the expected SiteOps revision.')
       if (response.status === 404) {
         console.error('The target returned HTTP 404 for /api/health. Verify the deployment revision and domain assignment.')
         return false
@@ -57,7 +67,7 @@ async function readiness() {
         console.error('The target did not report PostgreSQL storage.')
         return false
       }
-      return readiness.status === 'ready'
+      return readiness.status === 'ready' && revisionMatches
     }),
     check('Cron authentication', async () => (await request('/api/cron')).status === 401),
     check('Stripe webhook authentication', async () => {

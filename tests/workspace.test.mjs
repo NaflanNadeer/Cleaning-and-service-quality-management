@@ -48,9 +48,9 @@ before(async () => {
     await pgFixture.connect()
     await pgFixture.query('CREATE SCHEMA ' + pgSchema)
   }
-  const { DATABASE_URL, POSTGRES_URL, STORAGE_DATABASE_URL, SITEOPS_BACKEND_URL, VERCEL, ...testEnvironment } = process.env
+  const { DATABASE_URL, POSTGRES_URL, STORAGE_DATABASE_URL, SITEOPS_BACKEND_URL, VERCEL, VERCEL_GIT_COMMIT_SHA, SITEOPS_RELEASE_SHA, ...testEnvironment } = process.env
   server = spawn(process.execPath, ['--require', './tests/provider-fixtures.cjs', 'node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(port)], {
-    env: { ...testEnvironment, ...(pgUrl ? { DATABASE_URL: pgUrl.href, VERCEL: '1', CRON_SECRET: 'test-cron-secret', SITEOPS_NEON_API_KEY: 'synthetic-neon-key', SITEOPS_NEON_PROJECT_ID: 'siteops-test', SITEOPS_NEON_BRANCH_ID: 'br-test' } : {}), SITEOPS_INTEGRATION_KEY: '1a'.repeat(32), SITEOPS_GOOGLE_CLIENT_ID: 'synthetic-google-client', SITEOPS_GOOGLE_CLIENT_SECRET: 'synthetic-google-secret', SITEOPS_MICROSOFT_TENANT_ID: '11111111-2222-3333-4444-555555555555', SITEOPS_MICROSOFT_CLIENT_ID: 'synthetic-microsoft-client', SITEOPS_MICROSOFT_CLIENT_SECRET: 'synthetic-microsoft-secret', SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, SITEOPS_VAPID_PUBLIC_KEY: vapid.publicKey, SITEOPS_VAPID_PRIVATE_KEY: vapid.privateKey,
+    env: { ...testEnvironment, SITEOPS_RELEASE_SHA: 'b'.repeat(40), ...(pgUrl ? { DATABASE_URL: pgUrl.href, VERCEL: '1', CRON_SECRET: 'test-cron-secret', SITEOPS_NEON_API_KEY: 'synthetic-neon-key', SITEOPS_NEON_PROJECT_ID: 'siteops-test', SITEOPS_NEON_BRANCH_ID: 'br-test' } : {}), SITEOPS_INTEGRATION_KEY: '1a'.repeat(32), SITEOPS_GOOGLE_CLIENT_ID: 'synthetic-google-client', SITEOPS_GOOGLE_CLIENT_SECRET: 'synthetic-google-secret', SITEOPS_MICROSOFT_TENANT_ID: '11111111-2222-3333-4444-555555555555', SITEOPS_MICROSOFT_CLIENT_ID: 'synthetic-microsoft-client', SITEOPS_MICROSOFT_CLIENT_SECRET: 'synthetic-microsoft-secret', SITEOPS_DB: join(database, 'test.sqlite'), SITEOPS_DEMO: '1', SITEOPS_PUBLIC_URL: base, SITEOPS_VAPID_PUBLIC_KEY: vapid.publicKey, SITEOPS_VAPID_PRIVATE_KEY: vapid.privateKey,
       SITEOPS_OPENAI_KEY: 'synthetic-ai-key', SITEOPS_VAPID_SUBJECT: 'mailto:ops@example.test', SITEOPS_WHATSAPP_NUMBER: '97455551234', SITEOPS_WHATSAPP_PHONE_ID: '123456789',
       SITEOPS_WHATSAPP_TOKEN: 'synthetic-wa-token', SITEOPS_WHATSAPP_APP_SECRET: 'synthetic-wa-secret',
       SITEOPS_WHATSAPP_VERIFY_TOKEN: 'synthetic-wa-verify', SITEOPS_WHATSAPP_TEMPLATE: 'siteops_notice', SITEOPS_WHATSAPP_GRAPH_VERSION: 'v24.0', STRIPE_SECRET_KEY: 'synthetic-provider-key', STRIPE_WEBHOOK_SECRET: 'synthetic-webhook-secret' },
@@ -1434,7 +1434,9 @@ test('automatic collection guards pending invoices and settles signed Stripe eve
   const owner = client('192.0.2.80')
   const email = 'automatic-payment-owner@example.test'
   await owner.send({ action: 'register', name: 'Automatic payment checks', email, password: 'synthetic-autopay-password' })
-  assert.deepEqual(await (await fetch(base + '/api/health')).json(), { status: 'ready', storage: process.env.SITEOPS_TEST_POSTGRES_URL ? 'postgresql' : 'sqlite' })
+  const health = await fetch(base + '/api/health')
+  assert.equal(health.headers.get('siteops-revision'), 'b'.repeat(40))
+  assert.deepEqual(await health.json(), { status: 'ready', storage: process.env.SITEOPS_TEST_POSTGRES_URL ? 'postgresql' : 'sqlite' })
   const { tenant } = await fixture('SELECT tenant FROM accounts WHERE email=?', email)
   await fixture('INSERT INTO invoices(id,tenant,plan,amount_minor,period,issued) VALUES(?,?,?,?,?,?)', 'autopay-test-invoice', tenant, 'Starter', 14900, '2026-12', new Date().toISOString())
   await fixture('INSERT INTO automatic_payment_attempts VALUES(?,?,?,?,?,NULL,?)',
