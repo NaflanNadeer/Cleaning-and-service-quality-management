@@ -55,6 +55,8 @@ Field submissions send checklist responses and up to 4 MB total photo data in on
 
 Set `SITEOPS_NEON_API_KEY`, `SITEOPS_NEON_PROJECT_ID`, and `SITEOPS_NEON_BRANCH_ID` in the server environment alongside the database connection. Use a key scoped to the configured project where available. Platform operators can check the branch and its project-level recovery retention in **Platform administration**. A successful check verifies the settings returned by Neon. Run an isolated restore drill to demonstrate recoverability.
 
+Restore a Neon point-in-time copy to a separate branch, then set `SITEOPS_RESTORE_POSTGRES_URL` to the new branch's connection string. Run `npm run restore-check:postgres` to check restored attachment contents, foreign-key validation and record counts in a read-only transaction. For an exact comparison, set `SITEOPS_RESTORE_EXPECT_WORKSPACES`, `SITEOPS_RESTORE_EXPECT_ACCOUNTS`, `SITEOPS_RESTORE_EXPECT_RECORDS`, `SITEOPS_RESTORE_EXPECT_ATTACHMENTS`, and `SITEOPS_RESTORE_EXPECT_INVOICES` to counts from the same recovery point. Keep the branch isolated from production app traffic while verifying it.
+
 
 ## Microsoft Entra sign-in
 
