@@ -26,9 +26,10 @@ function drawServiceReport(document: PDFKit.PDFDocument, typeface: Buffer, repor
   const labels = arabic
     ? { title: 'تقرير أداء الخدمة', location: 'موقع الخدمة', from: 'بداية الفترة', to: 'نهاية الفترة', scheduled: 'الأعمال المجدولة', completed: 'الأعمال المكتملة', inspections: 'عمليات التفتيش', average: 'متوسط الجودة', slaMet: 'المواعيد الملتزم بها', slaMissed: 'المواعيد الفائتة', slaExceptions: 'الاستثناءات المعتمدة', slaPending: 'المواعيد قيد الانتظار', footer: 'تقرير منشور من سايت أوبس' }
     : { title: 'Service performance report', location: 'Service location', from: 'Period starts', to: 'Period ends', scheduled: 'Work scheduled', completed: 'Work completed', inspections: 'Inspections', average: 'Average quality', slaMet: 'SLA deadlines met', slaMissed: 'SLA deadlines missed', slaExceptions: 'Approved SLA exceptions', slaPending: 'SLA deadlines pending', footer: 'Published through SiteOps by Saqrih' }
-  const number = new Intl.NumberFormat('en-QA')
-  const date = arabic ? new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' })
-    : new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Qatar', dateStyle: 'medium' })
+  const locale = arabic ? 'ar-QA' : 'en-QA'
+  const number = new Intl.NumberFormat(locale)
+  const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 })
+  const date = new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Qatar', dateStyle: 'medium' })
   const { width } = document.page
   const text = (value: string, x: number, y: number, lineWidth: number) =>
     drawPdfLine(document, value, x, y, lineWidth, arabic)
@@ -49,7 +50,7 @@ function drawServiceReport(document: PDFKit.PDFDocument, typeface: Buffer, repor
     [labels.scheduled, number.format(Number(report.data.scheduled))],
     [labels.completed, number.format(Number(report.data.completed))],
     [labels.inspections, number.format(Number(report.data.inspections))],
-    [labels.average, report.data.average === '—' ? '—' : number.format(Number(report.data.average.replace('%', ''))) + '%'],
+    [labels.average, report.data.average === '—' ? '—' : percent.format(Number(report.data.average.replace('%', '')) / 100)],
   ]
   if (report.data.slaMet !== undefined) {
     for (const key of ['slaMet', 'slaMissed', 'slaExceptions', 'slaPending'] as const) metrics.push([labels[key], number.format(Number(report.data[key]))])
@@ -79,18 +80,42 @@ function pdfBuffer(document: PDFKit.PDFDocument) {
 }
 
 function drawPdfLine(document: PDFKit.PDFDocument, value: string, x: number, y: number, width: number, rtl: boolean) {
-  if (!rtl || !/\p{Script=Arabic}/u.test(value)) {
-    document.text(value, x, y, { width, align: rtl ? 'right' : 'left', lineBreak: false, ellipsis: true })
+  const normalized = value.replace(/[\u061c\u200e\u200f]/g, '').replace(/\s+/g, ' ').trim()
+  let text = normalized
+  if (!text) return
+  if (document.widthOfString(text) > width) {
+    const characters = [...new Intl.Segmenter().segment(text)]
+    let count = characters.length
+    do {
+      count--
+      text = normalized.slice(0, characters[count].index).trimEnd() + '…'
+    } while (count > 0 && document.widthOfString(text) > width)
+  }
+  if (rtl && /[٠-٩]/u.test(text) && !/\p{Letter}/u.test(text)) {
+    // Arabic-Indic digits form a left-to-right run. Fontkit otherwise reverses
+    // an all-Arabic glyph run, including digits and date separators.
+    let left = x + width - document.widthOfString(text)
+    for (const glyph of text) {
+      document.text(glyph, left, y, { lineBreak: false })
+      left += document.widthOfString(glyph)
+    }
     return
   }
-  // Shape each Arabic word with the embedded font, then position words from right to left.
+  if (!rtl || !/\p{Script=Arabic}/u.test(text)) {
+    const left = rtl ? x + width - document.widthOfString(text) : x
+    document.text(text, left, y, { lineBreak: false })
+    return
+  }
+
+  // Fontkit shapes Arabic text. Keep multiword Latin names and identifiers together
+  // so their words retain left-to-right order within the right-to-left line.
+  const runs = text.match(/[^ ]*\p{Script=Arabic}[^ ]*|[^ ]+(?: (?![^ ]*\p{Script=Arabic})[^ ]+)*/gu) ?? []
   const space = document.widthOfString(' ')
   let right = x + width
-  for (const word of value.trim().split(/\s+/)) {
-    const wordWidth = document.widthOfString(word)
-    if (right - wordWidth < x) break
-    document.text(word, right - wordWidth, y, { lineBreak: false })
-    right -= wordWidth + space
+  for (const run of runs) {
+    const runWidth = document.widthOfString(run)
+    document.text(run, right - runWidth, y, { lineBreak: false })
+    right -= runWidth + space
   }
 }
 
