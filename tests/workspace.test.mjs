@@ -1521,6 +1521,13 @@ test('Xero supplier synchronization is encrypted, tenant-specific and repeatable
   assert.equal(after.entries.find(row => row.id === invoice).status, 'Matched')
   assert.equal(after.xeroIntegration.reconciliation.length, 2)
   assert.ok(after.xeroIntegration.reconciliation.every(row => row.remoteStatus === null))
+  const refresh = { action: 'refresh-xero-bill', id: invoice }
+  await other.send(refresh, 409)
+  assert.equal((await owner.send(refresh)).externalId, externalId)
+  assert.equal((await owner.send(refresh)).externalId, externalId)
+  const refreshed = (await (await owner.get()).json()).xeroIntegration
+  assert.equal(refreshed.reconciliation.find(row => row.invoice === invoice).remoteStatus, 'DRAFT')
+  assert.equal(refreshed.bills.filter(row => row.data.externalId === externalId).length, 1)
   assert.equal((await owner.send(sync)).count, 3)
   const reconciled = (await (await owner.get()).json()).xeroIntegration.reconciliation
   const draftCheck = reconciled.find(row => row.invoice === invoice)

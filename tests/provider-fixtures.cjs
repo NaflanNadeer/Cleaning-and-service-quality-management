@@ -96,7 +96,7 @@ globalThis.fetch = async (input, init) => {
     if (/\/Invoices\/[a-f0-9-]{36}$/i.test(url.pathname)) {
       const id = url.pathname.split('/').at(-1)
       const invoice = [...xeroDrafts.values()].find(draft => draft.InvoiceID === id)
-      return invoice ? Response.json({ Invoices: [invoice] }) : new Response(null, { status: 404 })
+      return invoice ? Response.json({ Invoices: [{ ...invoice, AmountDue: 0 }] }) : new Response(null, { status: 404 })
     }
 
     const date = /DateTime\((\d+),(\d+),1\)/.exec(url.searchParams.get('where') ?? '')

@@ -1,6 +1,10 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "Refresh Xero bill": "تحديث فاتورة Xero",
+  "Xero bill refreshed.": "تم تحديث فاتورة Xero.",
+  "A linked Xero bill is required.": "يجب ربط فاتورة Xero أولًا.",
+  "Xero could not refresh this bill.": "تعذّر تحديث هذه الفاتورة من Xero.",
   "Reconciliation": "المطابقة",
   "Xero reconciliation of exported bills": "مطابقة فواتير الموردين المصدّرة إلى Xero",
   "SiteOps total": "الإجمالي في سايت أوبس",

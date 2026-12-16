@@ -105,21 +105,57 @@ export async function syncXeroBills(user: Actor, month: unknown, page: unknown) 
   catch { requireThat(false, 'Xero could not synchronize. Check the connection and try again.', 502) }
   return transaction(() => {
     requireThat(xeroConnection(user.tenant)?.id === connection.id, 'The Xero connection changed during sync.', 409)
-    const existing = new Map(entries(user.tenant).filter(row => row.kind === 'xero-bills' && row.data.connection === connection.id)
-      .map(row => [row.data.externalId, row]))
-    for (const bill of bills) {
-      const data = { connection: connection.id, externalId: bill.id, reference: bill.reference,
-        date: bill.date, amountMinor: String(bill.amountMinor), dueMinor: String(bill.dueMinor), syncedAt: new Date().toISOString() }
-      const row = existing.get(bill.id)
-      if (row) update(user.tenant, { ...row, status: bill.status, data })
-      else add(user.tenant, 'xero-bills', 'Xero supplier bill', bill.status, data)
-    }
+    saveBillSnapshots(user.tenant, connection.id, bills)
     audit(user.tenant, user.id, 'integration:xero-bills-synced', connection.id)
     const count = (payload as { Invoices: unknown[] }).Invoices.length
     return { count: bills.length, nextPage: count >= 100 ? page + 1 : null }
   })
 }
 
+
+function saveBillSnapshots(tenant: string, connection: string, bills: XeroInvoice[]) {
+  const existing = new Map(entries(tenant).filter(row => row.kind === 'xero-bills' && row.data.connection === connection)
+    .map(row => [row.data.externalId, row]))
+  const syncedAt = new Date().toISOString()
+  for (const bill of new Map(bills.map(bill => [bill.id, bill])).values()) {
+    const data = { connection, externalId: bill.id, reference: bill.reference, date: bill.date,
+      amountMinor: String(bill.amountMinor), dueMinor: String(bill.dueMinor), syncedAt }
+    const row = existing.get(bill.id)
+    if (row) update(tenant, { ...row, status: bill.status, data })
+    else add(tenant, 'xero-bills', 'Xero supplier bill', bill.status, data)
+  }
+}
+
+export async function refreshXeroBill(user: Actor, invoiceId: string) {
+  requireThat(user.role === 'owner' && !user.demo, 'Permission denied.', 403)
+  const connection = xeroConnection(user.tenant)
+  const key = encryptionKey()
+  requireThat(connection && key, 'Connect Xero before syncing.', 409)
+  const link = entries(user.tenant).find(row => row.kind === 'xero-bill-exports' && row.status === 'Sent' &&
+    row.data.invoice === invoiceId && row.data.connection === connection.id)
+  requireThat(link && uuid.test(link.data.externalId), 'A linked Xero bill is required.', 404)
+  let bill: XeroInvoice | undefined
+  try {
+    const accessToken = await xeroToken(connection, key, user.tenant)
+    const response = await fetch('https://api.xero.com/api.xro/2.0/Invoices/' + link.data.externalId, {
+      headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
+      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8000),
+    })
+    if (response.ok) bill = parseXeroBills(await response.json()).find(row => row.id === link.data.externalId)
+  } catch {
+    // The last successful snapshot remains available if this refresh fails.
+  }
+  requireThat(bill, 'Xero could not refresh this bill.', 502)
+  const snapshot = bill
+  return transaction(() => {
+    const current = entry(user.tenant, link.id)
+    requireThat(xeroConnection(user.tenant)?.id === connection.id &&
+      current?.status === 'Sent' && current.data.externalId === snapshot.id, 'The Xero connection changed during sync.', 409)
+    saveBillSnapshots(user.tenant, connection.id, [snapshot])
+    audit(user.tenant, user.id, 'integration:xero-bill-refreshed', invoiceId)
+    return { externalId: snapshot.id }
+  })
+}
 
 export function reconcileXeroBills(rows: Entry[], connectionId: string) {
   const invoices = new Map(rows.filter(row => row.kind === 'supplier-invoices').map(row => [row.id, row]))

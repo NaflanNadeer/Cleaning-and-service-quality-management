@@ -1,7 +1,7 @@
 import { beginWhatsAppLink, disconnectWhatsApp, whatsappSetting } from '../../../lib/notification-whatsapp'
 import { pushPublicKey, subscribePush, unsubscribePush } from '../../../lib/notification-push'
 import { supplierAllocationRows } from '../../../lib/purchasing'
-import { configureXero, disconnectXero, syncXeroBills, confirmXeroDraftBill, sendXeroDraftBill, xeroAvailable, xeroConnection, reconcileXeroBills } from '../../../lib/xero-sync'
+import { configureXero, disconnectXero, syncXeroBills, confirmXeroDraftBill, sendXeroDraftBill, xeroAvailable, xeroConnection, reconcileXeroBills, refreshXeroBill } from '../../../lib/xero-sync'
 import { forecastContracts } from '../../../lib/contract-forecast'
 import { automaticPaymentSetting, disableAutomaticPayment, startAutomaticPaymentSetup } from '../../../lib/automatic-payments'
 import { externalConfig, externalIdentity, externalStart, externalState, validateExternalState, type ExternalProvider } from '../../../lib/external-signin'
@@ -624,6 +624,7 @@ export async function POST(req: NextRequest) {
     if (action === 'setup-automatic-payment') return json({ url: await startAutomaticPaymentSetup(requestUser) })
     if (action === 'confirm-xero-draft-bill') return json(await confirmXeroDraftBill(requestUser, id, body.xeroId))
     if (action === 'send-xero-draft-bill') return json(await sendXeroDraftBill(requestUser, id, body))
+    if (action === 'refresh-xero-bill') return json(await refreshXeroBill(requestUser, id))
     if (action === 'sync-xero-bills') return json(await syncXeroBills(requestUser, body.month, body.page))
     if (action === 'start-checkout') return json({ url: await startCheckout(requestUser, id) })
     const result = transaction(() => {

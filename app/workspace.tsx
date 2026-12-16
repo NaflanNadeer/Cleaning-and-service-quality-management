@@ -83,7 +83,10 @@ function XeroSettings({ state, locale, busy, run }: { state: NonNullable<Snapsho
             <span>{t(bill.remoteStatus)}</span><br />
             {bill.differences.length ? bill.differences.map(t).join(' · ') : t('Compared fields agree')}
             {bill.syncedAt && <><br /><time dateTime={bill.syncedAt}>{formatDate(bill.syncedAt, locale)}</time></>}
-          </> : t('Awaiting Xero sync')}</td>
+          </> : t('Awaiting Xero sync')}<br />
+          <button type="button" className="button secondary" disabled={busy} onClick={() =>
+            void run({ action: 'refresh-xero-bill', id: bill.invoice }, undefined, t('Xero bill refreshed.'))
+          }>{t('Refresh Xero bill')}</button></td>
         </tr>)}</tbody>
       </table></div>}
       {state.bills.length > 0 && <div className="table-scroll"><table><caption>{t('Recent synchronized bills')}</caption><thead><tr>
