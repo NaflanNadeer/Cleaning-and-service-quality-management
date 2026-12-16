@@ -14,3 +14,6 @@ Use synthetic fixtures, isolated databases and deterministic clock, email, file 
 | Recovery and release | Restore database and evidence, validate integrity, run typing, production build, migrations, load scenarios and accessibility checks. |
 
 Before pilot, repeat core E2E flows on target desktop and mobile browsers, review privilege boundaries and run an isolated restore drill. Tests described here are future acceptance criteria. M0 validates documentation and repository state.
+
+
+Run `npm run build`, then `npm run test:load` with `SITEOPS_TEST_POSTGRES_URL` set to a PostgreSQL test database that permits temporary schemas. The suite launches a local production build, seeds 24 synthetic contracts and 2,880 cost records, and measures 96 overlapping forecast and health requests at concurrency eight. The 2-second p95 limit is a local regression threshold. Repeat representative workloads against staging with realistic volumes and a latency target for that environment before production rollout.

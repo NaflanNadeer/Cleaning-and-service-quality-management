@@ -1683,3 +1683,64 @@ test('Stripe setup consent enables future invoices and cron collects an eligible
   assert.equal((await webhook()).status, 200)
   assert.equal((await fixture('SELECT method FROM automatic_payment_settings WHERE tenant=?', tenant)).method, null)
 })
+
+test('release load verifies overlapping PostgreSQL report and health requests', {
+  skip: process.env.SITEOPS_RUN_LOAD !== '1',
+}, async () => {
+  assert.ok(pgFixture, 'Set SITEOPS_TEST_POSTGRES_URL to an isolated PostgreSQL test database.')
+  const owner = client('192.0.2.98')
+  const email = 'release-load@example.test'
+  await owner.send({ action: 'register', name: 'Release load fixture', email, password: 'synthetic-release-password' })
+  const { tenant } = await fixture('SELECT tenant FROM accounts WHERE email=?', email)
+  const day = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date())
+  const current = new Date(day.slice(0, 7) + '-01T00:00:00Z')
+  const month = offset => new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() + offset, 1)).toISOString().slice(0, 7)
+  const contracts = 24
+  const rows = []
+  const created = month(-7) + '-01T00:00:00Z'
+  for (let index = 0; index < contracts; index++) {
+    const id = randomUUID()
+    rows.push({ id, kind: 'contracts', title: 'Load contract ' + index, status: 'Active', created,
+      data: JSON.stringify({ start: month(-6) + '-01', end: month(4) + '-01', amount: '1500.00' }) })
+    for (let offset = -6; offset < 0; offset++) {
+      for (let dayOfMonth = 1; dayOfMonth <= 20; dayOfMonth++) {
+        rows.push({ id: randomUUID(), kind: 'costs', title: 'Load cost', status: 'Recorded', created,
+          data: JSON.stringify({ contract: id, date: month(offset) + '-' + String(dayOfMonth).padStart(2, '0'), amount: '10.00', category: 'Labour' }) })
+      }
+    }
+  }
+  await pgFixture.query(`INSERT INTO entries(tenant,id,kind,title,status,data,created)
+    SELECT $1,id,kind,title,status,data,created FROM jsonb_to_recordset($2::jsonb)
+    AS records(id text,kind text,title text,status text,data text,created text)`, [tenant, JSON.stringify(rows)])
+
+  const forecast = '?contract-report=forecast'
+  const check = async type => {
+    const started = performance.now()
+    const response = type === 'health' ? await fetch(base + '/api/health') : await owner.get(forecast)
+    assert.equal(response.status, 200)
+    const result = await response.json()
+    if (type === 'health') assert.deepEqual(result, { status: 'ready', storage: 'postgresql' })
+    else {
+      assert.equal(result.contracts.length, contracts)
+      assert.equal(result.validationPeriods[0].compared, contracts)
+      assert.ok(result.contracts.every(contract => contract.periods[0].costs > 0))
+    }
+    return performance.now() - started
+  }
+  await Promise.all([check('health'), check('forecast')])
+  const durations = { health: [], forecast: [] }
+  await Promise.all(Array.from({ length: 8 }, async (_, worker) => {
+    for (let iteration = 0; iteration < 12; iteration++) {
+      const type = (worker + iteration) % 3 === 0 ? 'health' : 'forecast'
+      durations[type].push(await check(type))
+    }
+  }))
+  for (const [type, times] of Object.entries(durations)) {
+    times.sort((a, b) => a - b)
+    const p95 = Math.ceil(times[Math.ceil(times.length * 0.95) - 1])
+    console.log(type + ' ' + times.length + ' successful requests, p95 ' + p95 + ' ms')
+    assert.ok(p95 < 2000, type + ' p95 exceeded the 2-second local regression threshold')
+  }
+})

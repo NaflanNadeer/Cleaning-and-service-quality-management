@@ -5,8 +5,11 @@ export function minorUnits(value: string) {
   const [whole, fraction = ''] = value.split('.')
   return Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
 }
+const qatarDateFormat = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit',
+})
 export function qatarDay(timestamp: string) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Qatar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(timestamp))
+  return qatarDateFormat.format(new Date(timestamp))
 }
 
 export function contractMetrics(contract: Entry, rows: Entry[], month: string, today: string) {

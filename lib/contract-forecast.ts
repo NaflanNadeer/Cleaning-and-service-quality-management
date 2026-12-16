@@ -19,9 +19,10 @@ export function forecastContracts(contracts: Entry[], rows: Entry[], today: stri
   const ledger = new Map<string, Entry[]>()
   for (const row of rows) {
     if (row.kind !== 'costs' || row.status === 'Voided' || !row.data.contract) continue
-    const items = ledger.get(row.data.contract) ?? []
+    const key = row.data.contract + ':' + row.data.date.slice(0, 7)
+    const items = ledger.get(key) ?? []
     items.push(row)
-    ledger.set(row.data.contract, items)
+    ledger.set(key, items)
   }
   const versions = new Map(contracts.map(contract => [contract.id, contract]))
   const families = new Map<string, Entry[]>()
@@ -50,9 +51,9 @@ export function forecastContracts(contracts: Entry[], rows: Entry[], today: stri
       let days = 0
       let revenue = 0
       for (const contract of issued) {
-        const costs = includeCosts ? (ledger.get(contract.id) ?? []).filter(row => {
+        const costs = includeCosts ? (ledger.get(contract.id + ':' + month) ?? []).filter(row => {
           const { date } = row.data
-          return date.slice(0, 7) === month && date >= contract.data.start && date <= contract.data.end &&
+          return date >= contract.data.start && date <= contract.data.end &&
             (!contract.data.supersededFrom || date < contract.data.supersededFrom) &&
             (!cutoff || qatarDay(row.created) < cutoff)
         }) : []
