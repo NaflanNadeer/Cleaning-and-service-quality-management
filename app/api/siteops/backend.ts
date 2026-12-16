@@ -1,7 +1,7 @@
 import { beginWhatsAppLink, disconnectWhatsApp, whatsappSetting } from '../../../lib/notification-whatsapp'
 import { pushPublicKey, subscribePush, unsubscribePush } from '../../../lib/notification-push'
 import { supplierAllocationRows } from '../../../lib/purchasing'
-import { configureXero, disconnectXero, syncXeroBills, confirmXeroDraftBill, sendXeroDraftBill, xeroAvailable, xeroConnection } from '../../../lib/xero-sync'
+import { configureXero, disconnectXero, syncXeroBills, confirmXeroDraftBill, sendXeroDraftBill, xeroAvailable, xeroConnection, reconcileXeroBills } from '../../../lib/xero-sync'
 import { forecastContracts } from '../../../lib/contract-forecast'
 import { automaticPaymentSetting, disableAutomaticPayment, startAutomaticPaymentSetup } from '../../../lib/automatic-payments'
 import { externalConfig, externalIdentity, externalStart, externalState, validateExternalState, type ExternalProvider } from '../../../lib/external-signin'
@@ -322,6 +322,7 @@ export async function GET(req: NextRequest) {
       xeroIntegration: user.role === 'owner' && !user.demo && xeroAvailable() ? (() => {
         const connection = xeroConnection(user.tenant)
         return { connected: !!connection, writeDrafts: connection?.data.writeDrafts === 'true',
+          reconciliation: connection ? reconcileXeroBills(all, connection.id) : [],
           exports: all.filter(row => row.kind === 'xero-bill-exports' && ['Pending','Sent'].includes(row.status)).map(row => ({
             invoice: row.data.invoice, status: row.status, externalId: row.data.externalId,
           })),

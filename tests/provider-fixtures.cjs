@@ -101,7 +101,11 @@ globalThis.fetch = async (input, init) => {
 
     const date = /DateTime\((\d+),(\d+),1\)/.exec(url.searchParams.get('where') ?? '')
     if (!date || url.searchParams.get('page') !== '1') return Response.json({ Invoices: [] })
+    const month = date[1].padStart(4, '0') + '-' + date[2].padStart(2, '0')
+    const exportedBills = [...xeroDrafts.values()].filter(draft => draft.Date.startsWith(month)).map(draft =>
+      draft.InvoiceNumber === 'XERO-PENDING' ? { ...draft, Total: 6, AmountDue: 2, Status: 'AUTHORISED' } : { ...draft, AmountDue: 0 })
     return Response.json({ Invoices: [
+      ...exportedBills,
       { Type: 'ACCPAY', InvoiceID: 'f8855d62-3d67-4251-98d0-5ca3645f588b', InvoiceNumber: 'BILL-01',
         DateString: date[1].padStart(4, '0') + '-' + date[2].padStart(2, '0') + '-01T00:00:00', CurrencyCode: 'QAR',
         Total: 125.50, AmountDue: 25.50, Status: 'AUTHORISED' },

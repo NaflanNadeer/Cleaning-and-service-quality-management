@@ -36,7 +36,7 @@ type Snapshot = {
   accountingIntegration?: boolean
   complianceIntegration?: boolean
   quotationIntegration?: boolean
-  xeroIntegration?: { connected: boolean; writeDrafts: boolean; exports: { invoice: string; status: string; externalId?: string }[]; bills: Entry[] }
+  xeroIntegration?: { reconciliation?: ReturnType<typeof import('../lib/xero-sync').reconcileXeroBills>; connected: boolean; writeDrafts: boolean; exports: { invoice: string; status: string; externalId?: string }[]; bills: Entry[] }
   googleLinked?: boolean
   microsoftLinked?: boolean
   events: { action: string; entry: string; at: string }[]
@@ -58,19 +58,34 @@ function XeroSettings({ state, locale, busy, run }: { state: NonNullable<Snapsho
     {state.connected ? <>
       <form className="form" onSubmit={event => {
         event.preventDefault()
-        if (page === null) return
-        void run({ action: 'sync-xero-bills', month, page }, result => {
+        void run({ action: 'sync-xero-bills', month, page: page ?? 1 }, result => {
           setSyncCount(Number(result.count))
           setPage(typeof result.nextPage === 'number' ? result.nextPage : null)
         }, '')
       }}>
         <label>{t('Month')}<input type="month" value={month} onChange={event => { setMonth(event.target.value); setPage(1); setSyncCount(undefined) }} required /></label>
-        <button className="button primary" disabled={busy || page === null}>{t(page === 1 ? 'Sync supplier bills' : 'Sync next page')}</button>
+        <button className="button primary" disabled={busy}>{t(page !== null && page > 1 ? 'Sync next page' : 'Sync supplier bills')}</button>
       </form>
       {syncCount !== undefined && <p role="status">{t('Bills received')} · {syncCount}</p>}
       <button className="button secondary" disabled={busy} onClick={() => {
         if (window.confirm(t('Disconnect this Xero organization?'))) void run({ action: 'disconnect-xero' })
       }}>{t('Disconnect Xero')}</button>
+      {!!state.reconciliation?.length && <div className="table-scroll"><table>
+        <caption>{t('Xero reconciliation of exported bills')}</caption>
+        <thead><tr>{['Reference', 'SiteOps total', 'Xero total', 'SiteOps balance due', 'Xero balance due', 'Reconciliation'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead>
+        <tbody>{state.reconciliation.map(bill => <tr key={bill.invoice}>
+          <td><bdi>{bill.reference}</bdi><br />{formatDate(bill.date, locale)}</td>
+          <td>{formatCurrency(bill.total / 100, locale)}</td>
+          <td>{bill.remoteTotal === null ? '—' : formatCurrency(bill.remoteTotal / 100, locale)}</td>
+          <td>{formatCurrency(bill.localDue / 100, locale)}</td>
+          <td>{bill.remoteDue === null ? '—' : formatCurrency(bill.remoteDue / 100, locale)}</td>
+          <td>{bill.remoteStatus ? <>
+            <span>{t(bill.remoteStatus)}</span><br />
+            {bill.differences.length ? bill.differences.map(t).join(' · ') : t('Compared fields agree')}
+            {bill.syncedAt && <><br /><time dateTime={bill.syncedAt}>{formatDate(bill.syncedAt, locale)}</time></>}
+          </> : t('Awaiting Xero sync')}</td>
+        </tr>)}</tbody>
+      </table></div>}
       {state.bills.length > 0 && <div className="table-scroll"><table><caption>{t('Recent synchronized bills')}</caption><thead><tr>
         {['Reference', 'Date', 'Status', 'Amount', 'Balance due'].map(label => <th key={label}>{t(label)}</th>)}
       </tr></thead><tbody>{state.bills.map(bill => <tr key={bill.id}>

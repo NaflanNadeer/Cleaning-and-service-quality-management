@@ -1,6 +1,19 @@
 export type Locale = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  "Reconciliation": "المطابقة",
+  "Xero reconciliation of exported bills": "مطابقة فواتير الموردين المصدّرة إلى Xero",
+  "SiteOps total": "الإجمالي في سايت أوبس",
+  "Xero total": "الإجمالي في Xero",
+  "SiteOps balance due": "الرصيد المستحق في سايت أوبس",
+  "Xero balance due": "الرصيد المستحق في Xero",
+  "Reference differs": "المرجع مختلف",
+  "Invoice date differs": "تاريخ الفاتورة مختلف",
+  "Invoice total differs": "إجمالي الفاتورة مختلف",
+  "Balance due differs": "الرصيد المستحق مختلف",
+  "Bill voided or deleted in Xero": "أُلغيت الفاتورة أو حُذفت في Xero",
+  "Compared fields agree": "الحقول المقارنة متطابقة",
+  "Awaiting Xero sync": "بانتظار المزامنة مع Xero",
   "{count} pending submission(s)": "العمليات المعلقة: {count}",
   "{count} completion(s) synced.": "تمت مزامنة {count} من عمليات الإنجاز.",
   "Microsoft sign-in": "تسجيل الدخول باستخدام Microsoft",

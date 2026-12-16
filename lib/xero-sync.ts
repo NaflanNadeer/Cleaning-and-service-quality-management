@@ -4,7 +4,7 @@ import { add, audit, entries, entry, transaction, update } from './db'
 import { accessible, requireThat } from './operations'
 import { minorUnits } from './contract-metrics'
 import type { Entry } from './catalog'
-import type { InvoiceLine } from './purchasing'
+import { supplierCreditTotal, type InvoiceLine } from './purchasing'
 import { nextReportingMonth } from './contract-forecast'
 
 type Credentials = { clientId: string; clientSecret: string }
@@ -120,6 +120,36 @@ export async function syncXeroBills(user: Actor, month: unknown, page: unknown) 
   })
 }
 
+
+export function reconcileXeroBills(rows: Entry[], connectionId: string) {
+  const invoices = new Map(rows.filter(row => row.kind === 'supplier-invoices').map(row => [row.id, row]))
+  const imported = new Map(rows.filter(row => row.kind === 'xero-bills' && row.data.connection === connectionId)
+    .map(row => [row.data.externalId, row]))
+  const credits = rows.filter(row => row.kind === 'purchase-returns')
+  return rows.filter(row => row.kind === 'xero-bill-exports' && row.status === 'Sent' && row.data.connection === connectionId)
+    .flatMap(link => {
+      const invoice = invoices.get(link.data.invoice)
+      if (!invoice) return []
+      const remote = imported.get(link.data.externalId)
+      const total = Number(invoice.data.amountMinor)
+      const localDue = invoice.status === 'Paid' ? 0 : Math.max(0, total - supplierCreditTotal(credits, invoice.id))
+      const remoteTotal = remote ? Number(remote.data.amountMinor) : null
+      const remoteDue = remote && ['AUTHORISED', 'PAID'].includes(remote.status) ? Number(remote.data.dueMinor) : null
+      const differences: string[] = []
+      if (remote) {
+        if (remote.data.reference !== invoice.title) differences.push('Reference differs')
+        if (remote.data.date !== invoice.data.date) differences.push('Invoice date differs')
+        if (remoteTotal !== total) differences.push('Invoice total differs')
+        if (remoteDue !== null && remoteDue !== localDue) differences.push('Balance due differs')
+        if (['VOIDED', 'DELETED'].includes(remote.status)) differences.push('Bill voided or deleted in Xero')
+      }
+      return [{
+        invoice: invoice.id, reference: invoice.title, date: invoice.data.date, externalId: link.data.externalId,
+        total, localDue, remoteTotal, remoteDue, remoteStatus: remote?.status ?? null,
+        syncedAt: remote?.data.syncedAt ?? null, differences,
+      }]
+    }).sort((a, b) => b.date.localeCompare(a.date) || a.invoice.localeCompare(b.invoice)).slice(0, 100)
+}
 
 export async function sendXeroDraftBill(user: Actor, id: string, input: Record<string, unknown>) {
   requireThat(user.role === 'owner' && !user.demo, 'Permission denied.', 403)
