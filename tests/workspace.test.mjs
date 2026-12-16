@@ -597,6 +597,13 @@ test('employee can reopen an encrypted field download offline and sync private p
     await page.getByRole('heading', { name: 'آف لائن تفویض کردہ کام' }).waitFor()
     assert.equal(await page.locator('html').getAttribute('lang'), 'ur')
     assert.equal(await page.locator('html').getAttribute('dir'), 'rtl')
+    await language.selectOption('bn')
+    await page.getByRole('heading', { name: 'অফলাইন কাজ', exact: true }).waitFor()
+    assert.equal(await page.locator('html').getAttribute('lang'), 'bn')
+    assert.equal(await page.locator('html').getAttribute('dir'), 'ltr')
+    await language.selectOption('ne')
+    await page.getByRole('heading', { name: 'अफलाइन कामहरू', exact: true }).waitFor()
+    assert.equal(await page.locator('html').getAttribute('lang'), 'ne')
     await language.selectOption('en')
 
     await page.getByLabel('Offline passphrase').fill(password)

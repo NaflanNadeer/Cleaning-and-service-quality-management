@@ -47,7 +47,7 @@ These are rounded engineering estimates of completion within each workstream. Th
 | Workstream | Estimated complete | Remaining |
 | --- | ---: | --- |
 | Arabic localization and RTL printing | 94% | Review remaining integration and workflow messages and mixed-script samples with native Arabic readers. Platform billing errors and Arabic service PDF dates, counts and percentages are localized. |
-| Additional workforce languages | 29% | Hindi and Urdu are available in the offline Field workspace. Add Bengali, Nepali, Tamil, Sinhala and Malayalam, and review the translations with native speakers. |
+| Additional workforce languages | 57% | Hindi, Urdu, Bengali and Nepali are available in the offline Field workspace. Add Tamil, Sinhala and Malayalam, and review the translations with native speakers. |
 | External sign-in | 85% estimated | Verify live Google and Microsoft Entra consent, linking, MFA and callbacks. Both providers are available as optional linked sign-in methods. |
 | Direct accounting and Saqrih integrations | 65% | Quotation Studio can send drafts to a versioned SiteOps endpoint. Configure the live producer and Compliance consumer, verify Xero with a real connection, and add accounting connectors. |
 | Forecasting | 82% | Forecasts show observed cost ranges, and backtests report error magnitude and direction. Validate and tune the assumptions against real workspace data. |
