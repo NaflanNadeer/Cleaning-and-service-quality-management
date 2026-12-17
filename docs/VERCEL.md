@@ -2,6 +2,14 @@
 
 SiteOps can run its frontend and API on Vercel and persist workspaces, accounts, and evidence in Neon PostgreSQL. A separate backend is optional.
 
+## Verify the preview before production
+
+1. In the Vercel project, open **Deployments** and select the deployment built from `preview/siteops-completion`. Compare its source commit with the branch head on GitHub. Use **Visit** to copy that deployment's URL.
+2. In **Storage**, connect a separate Neon branch to **Preview**. Confirm that a pooled connection appears in **Settings → Environment Variables** as `DATABASE_URL`, `POSTGRES_URL`, or `STORAGE_DATABASE_URL`. Keep existing production database bindings in place.
+3. Set the Preview Node.js version to 24.x, set `SITEOPS_PUBLIC_URL` to the stable HTTPS preview origin that testers will use, and redeploy the completion branch after changing settings. If the origin changed during deployment, make the settings and the test URL agree before checking OAuth.
+4. Under **Settings → Deployment Protection**, configure **Protection Bypass for Automation** if preview authentication is enabled. Supply the bypass secret to the process running the readiness check via a secure environment variable, using the configuration below.
+5. Run the readiness check against the deployment. Confirm that it returns the expected Git revision and reports PostgreSQL. Use a test workspace to verify sign-in, evidence persistence, billing in test mode, and the integrations enabled for the pilot. Promote the tested release after those checks pass.
+
 ## Connect Neon
 
 1. In the Vercel **siteops** project, open **Storage** and confirm the Neon database is connected to **Production**. The app reads `DATABASE_URL`, `POSTGRES_URL`, or `STORAGE_DATABASE_URL`, in that order. Use your Neon pooled connection string with TLS enabled. Keep it in a server-side project environment variable.
@@ -41,7 +49,7 @@ Run the supplied Docker image as an HTTPS service with a durable volume at `/dat
 
 ## Optional providers
 
-Set Stripe and SMTP keys on the host handling the API. For invoice checkout, register the public `/api/payment-webhook` endpoint for `checkout.session.completed` and `checkout.session.expired` and set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. Verify test checkout and QAR support before using live keys.
+Set Stripe and SMTP keys on the host handling the API. For invoice checkout, register the public `/api/payment-webhook` endpoint for `checkout.session.completed` and `checkout.session.expired` and set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. For automatic collection, also subscribe to `payment_intent.succeeded`, `payment_intent.payment_failed`, and `payment_intent.canceled`. Verify test checkout and QAR support before using live keys.
 
 Field submissions send checklist responses and up to 4 MB total photo data in one request. If your deployment uses an external gateway, allow 4.1 MB for these authenticated requests.
 
